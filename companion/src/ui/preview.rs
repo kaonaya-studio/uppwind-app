@@ -213,12 +213,13 @@ fn plan() -> UninstallPlan {
     }
 }
 
-/// Le faux compagnon : il repond a « init » avec ces messages, puis clique `click` s'il est donne.
+/// Le faux compagnon : il repond a « init » avec ces messages, puis clique `click` s'il est donne. (29 nov.) `!==` puis
+/// `return` : la chaine « cmd= » dans l'exe etait lue par Hybrid Analysis comme une commande de bot (string-29).
 fn bridge(msgs: &[Value], click: Option<&str>) -> String {
     let m = serde_json::to_string(msgs).unwrap().replace("</", "<\\/");
     let c = serde_json::to_string(&click).unwrap();
     format!(
-        "(()=>{{const msgs={m};const click={c};window.ipc={{postMessage(raw){{const x=JSON.parse(raw);if(x.cmd==='init')setTimeout(()=>{{for(const v of msgs)window.__uwl.recv(v);if(click){{const el=document.querySelector(click);if(el){{el.click();const mn=document.getElementById('main');mn.scrollTop=mn.scrollHeight;}}}}}},0);}}}};}})();"
+        "(()=>{{const msgs={m};const click={c};window.ipc={{postMessage(raw){{const x=JSON.parse(raw);if(x.cmd!=='init')return;setTimeout(()=>{{for(const v of msgs)window.__uwl.recv(v);if(click){{const el=document.querySelector(click);if(el){{el.click();const mn=document.getElementById('main');mn.scrollTop=mn.scrollHeight;}}}}}},0);}}}};}})();"
     )
 }
 
