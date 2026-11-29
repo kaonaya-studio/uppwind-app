@@ -233,16 +233,102 @@ fn observe(force_double_click: bool) -> firstrun::Seen {
 /// pas au fils : un programme qui lit notre sortie par un tube (un script, un test) attendrait sinon la fin du
 /// compagnon lance, qui tient le tube ouvert.
 pub fn spawn_detached(exe: &Path, args: &[String]) -> Result<u32, String> {
-    let mut c = std::process::Command::new(exe);
-    c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        keep_std_handles();
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        c.creation_flags(0x0000_0008 | 0x0000_0200);
+        spawn_detached_win(exe, args)
     }
-    c.spawn().map(|ch| ch.id()).map_err(|e| format!("cannot start {} ({e})", exe.display()))
+    #[cfg(not(windows))]
+    {
+        let mut c = std::process::Command::new(exe);
+        c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.spawn().map(|ch| ch.id()).map_err(|e| format!("cannot start {} ({e})", exe.display()))
+    }
+}
+
+/// (29 nov., 0.4.18) Windows : CreateProcessW sans aucune poignee heritee (bInheritHandles = FALSE) ni poignee standard
+/// (pas de STARTF_USESTDHANDLES), DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP comme avant. std::process::Command
+/// passait trois poignees NUL heritees a ce fils detache : Windows reecrivait alors ses parametres de processus dans sa
+/// memoire (0x11C0 octets, puis 8), ce que les bacs a sable d'analyse lisent comme une injection (Hybrid Analysis
+/// api-0, « Writes data to a remote process », vers la copie installee lancee avec --background --replace). Le fils
+/// est le meme : sans console, sans nos poignees, le meme dossier courant, le meme environnement.
+#[cfg(windows)]
+fn spawn_detached_win(exe: &Path, args: &[String]) -> Result<u32, String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{CreateProcessW, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW};
+    let app: Vec<u16> = exe.as_os_str().encode_wide_z();
+    let mut line: Vec<u16> = command_line(&exe.to_string_lossy(), args).encode_utf16().chain([0]).collect();
+    let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut pi = PROCESS_INFORMATION::default();
+    // SAFETY : des chaines terminees par 0 qui vivent pendant l'appel ; les poignees rendues sont fermees
+    unsafe {
+        CreateProcessW(
+            PCWSTR(app.as_ptr()),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            false,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+            None,
+            PCWSTR::null(),
+            &si,
+            &mut pi,
+        )
+        .map_err(|e| format!("cannot start {} ({e})", exe.display()))?;
+        let _ = CloseHandle(pi.hThread);
+        let _ = CloseHandle(pi.hProcess);
+    }
+    Ok(pi.dwProcessId)
+}
+
+#[cfg(windows)]
+trait WideZ {
+    fn encode_wide_z(&self) -> Vec<u16>;
+}
+
+#[cfg(windows)]
+impl WideZ for std::ffi::OsStr {
+    fn encode_wide_z(&self) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        self.encode_wide().chain([0]).collect()
+    }
+}
+
+/// (pure) La ligne de commande Windows : chaque argument cite comme le lit CommandLineToArgvW (celui que Rust lit au
+/// demarrage), les guillemets et les barres obliques inverses qui les precedent echappes.
+pub fn command_line(exe: &str, args: &[String]) -> String {
+    fn quote(a: &str, out: &mut String) {
+        if !a.is_empty() && !a.contains([' ', '\t', '\n', '\u{b}', '"']) {
+            out.push_str(a);
+            return;
+        }
+        out.push('"');
+        let mut slashes = 0;
+        for c in a.chars() {
+            match c {
+                '\\' => slashes += 1,
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
+                    out.push('"');
+                    slashes = 0;
+                }
+                _ => {
+                    out.extend(std::iter::repeat_n('\\', slashes));
+                    out.push(c);
+                    slashes = 0;
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', slashes * 2));
+        out.push('"');
+    }
+    // le programme lui-meme : toujours entre guillemets, sans echappement (un chemin ne contient pas de guillemet)
+    let mut out = format!("\"{exe}\"");
+    for a in args {
+        out.push(' ');
+        quote(a, &mut out);
+    }
+    out
 }
 
 /// Nos entree et sorties standard ne passent plus aux processus que l'on lance (CreateProcess passe toutes les poignees
@@ -837,6 +923,12 @@ mod tests {
 
 #[cfg(test)]
 mod self_update_tests {
+    #[test]
+    fn the_command_line_quotes_like_command_line_to_argv() {
+        let l = super::command_line(r"C:\Users\A B\AppData\Local\Uppwind Link\uppwind-companion.exe", &["--background".into(), "--replace".into(), "--sandbox".into(), r"C:\a dir\".into(), "say \"hi\"".into(), String::new()]);
+        assert_eq!(l, r#""C:\Users\A B\AppData\Local\Uppwind Link\uppwind-companion.exe" --background --replace --sandbox "C:\a dir\\" "say \"hi\"" """#);
+    }
+
     use super::*;
 
     #[test]

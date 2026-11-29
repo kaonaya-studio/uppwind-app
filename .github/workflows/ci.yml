@@ -90,6 +90,14 @@ jobs:
           path: ${{ runner.temp }}/window-shots
           if-no-files-found: warn
           retention-days: 7
+      # (29 Nov 2026) the exe this run built (the same flags as a release, without the path remapping): for a malware
+      # scanner's sandbox before a release, never for publishing (releases come from release.yml only)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uppwind-companion-ci
+          path: companion/target/release/uppwind-companion.exe
+          if-no-files-found: error
+          retention-days: 7
       - name: Python tests
         run: |
           python --version
