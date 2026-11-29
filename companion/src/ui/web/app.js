@@ -212,6 +212,8 @@
         if (p.admin && on && (p.action === 'install' || p.action === 'update')) {
             body.push(note('', 'Windows asks for administrator rights once, to put them where FL Studio looks for VST3 plugins. Nothing else runs as administrator.'));
         }
+        // (29 nov.) la version du Microsoft Store : le dossier VST3 de l'utilisateur (sans administrateur)
+        if (s.model.store && on) body.push(note('', 'They go in your own VST3 folder, without administrator rights. Uppwind Link adds it to FL Studio’s plugin folders; in Ableton Live, choose it in Settings › Plug-Ins › VST3 Plug-In Custom Folder.'));
         if (p.held) body.push(note('', 'A DAW still has an older copy loaded: restart it after the install.'));
         return h('div', { class: 'uw-card' + (p.selectable ? '' : ' is-off') },
             check(p.au ? 'Uppwind Link plugins (VST3 and Audio Units)' : 'Uppwind Link plugins (VST3)', on, (v) => choose((x) => { x.daws = x.daws.filter((i) => i !== PLUGINS); if (v) x.daws.push(PLUGINS); }),
@@ -315,7 +317,9 @@
         const c = s.choices;
         return [sandboxBanner(s.model), h('h1', null, 'Options'),
             h('p', { class: 'uw-lede' }, 'You can change these later from Uppwind Link’s icon, next to the clock.'),
-            h('div', { class: 'uw-card' }, check('Start with Windows', c.autostart, (v) => choose((x) => { x.autostart = v; }), { sub: 'Uppwind Link waits in the notification area: the studio finds it when you need it.' })),
+            // (29 nov.) la version du Microsoft Store : Windows la lance au demarrage (sa StartupTask), pas le compagnon
+            s.model.store ? note('', 'Start with Windows: turn it on in Windows Settings › Apps › Startup › Uppwind Link.')
+                : h('div', { class: 'uw-card' }, check('Start with Windows', c.autostart, (v) => choose((x) => { x.autostart = v; }), { sub: 'Uppwind Link waits in the notification area: the studio finds it when you need it.' })),
             h('div', { class: 'uw-card' }, check('Open the studio when done', c.open_studio, (v) => choose((x) => { x.open_studio = v; }), { sub: 'In your browser, to pair it.' })),
             h('div', { class: 'uw-k' }, 'Where'),
             h('div', { class: 'uw-path' }, s.model.install_dir),
@@ -455,7 +459,12 @@
             U.newer ? (U.supported
                 ? btn(updBusy ? 'Updating…' : `Update to ${U.latest}`, () => { updBusy = true; updLine = 'Downloading the new version…'; status(W.last); send('update'); }, 'uw-btn-sm uw-btn-primary', updBusy || !running)
                 : btn('Download it', () => send('open', { link: 'releases' }), 'uw-btn-sm uw-btn-primary')) : null);
-        const updates = h('div', { class: 'uw-card' },
+        // (29 nov.) la version du Microsoft Store : le Store met a jour, rien n'est verifie ici
+        const updates = U.store ? h('div', { class: 'uw-card' },
+            h('div', { class: 'uw-card-title' }, `Uppwind Link ${s.version}`),
+            h('div', { class: 'uw-card-body is-flush' }, st('is-ok', 'Updates come from the Microsoft Store.'),
+                h('p', { class: 'uw-small' }, 'Windows installs new versions by itself, from the Store. Uppwind Link itself never goes on the internet.')))
+        : h('div', { class: 'uw-card' },
             h('div', { class: 'uw-card-title' }, `Uppwind Link ${s.version}`),
             h('div', { class: 'uw-card-body is-flush' }, line, updButtons, last,
                 check('Update automatically', !!U.auto, (v) => send('autoupdate', { on: v }), {
@@ -464,12 +473,13 @@
                         : U.auto_available === false ? 'Not available in this build: it knows no update signing key, so it cannot check an update.'
                         : 'Checks GitHub every 6 hours and installs a newer version by itself, while the studio is not connected. Off until you tick it.',
                 }),
-                h('p', { class: 'uw-small' }, 'Updates are the only time Uppwind Link itself goes on the internet, and only to its GitHub releases (github.com/kaonaya-studio/uppwind-app, asked for by the repository's number rather than its name, so a renamed account cannot send it elsewhere). Show on Discord, when you turn it on, hands what you play to the Discord app on this computer, and Discord publishes it on your profile. Before an update is even downloaded, its list of SHA-256 must carry the signature of Uppwind, made with a key kept offline (never on GitHub), for that very version; then the download must match that list. A release without that signature is refused.')));
+                h('p', { class: 'uw-small' }, 'Updates are the only time Uppwind Link itself goes on the internet, and only to its GitHub releases (github.com/kaonaya-studio/uppwind-app, asked for by the repository’s number rather than its name, so a renamed account cannot send it elsewhere). Show on Discord, when you turn it on, hands what you play to the Discord app on this computer, and Discord publishes it on your profile. Before an update is even downloaded, its list of SHA-256 must carry the signature of Uppwind, made with a key kept offline (never on GitHub), for that very version; then the download must match that list. A release without that signature is refused.')));
         return [
             h('div', { class: 'uw-row uw-settings-head' }, h('h1', { class: 'uw-grow' }, 'Settings'), btn('Done', () => toggleSettings(false), 'uw-btn-sm uw-btn-primary')),
             h('p', { class: 'uw-lede' }, 'Only this window changes these settings: the studio cannot.'),
             h('div', { class: 'uw-k' }, 'General'),
-            setting('Start with Windows', s.autostart, (v) => send('autostart', { on: v }), 'Uppwind Link waits next to the clock: the studio finds it when you need it.'),
+            U.store ? h('div', { class: 'uw-card' }, note('', 'Start with Windows: Windows Settings › Apps › Startup › Uppwind Link.'))
+                : setting('Start with Windows', s.autostart, (v) => send('autostart', { on: v }), 'Uppwind Link waits next to the clock: the studio finds it when you need it.'),
             h('div', { class: 'uw-k' }, 'Updates'),
             updates,
             h('div', { class: 'uw-k' }, 'Studio'),
@@ -481,6 +491,10 @@
             h('div', { class: 'uw-card' }, h('div', { class: 'uw-row' },
                 h('div', { class: 'uw-grow' }, h('div', { class: 'uw-card-title' }, 'Set up again'), h('div', { class: 'uw-card-sub' }, 'Looks at your DAWs again and puts back what is missing; your pairing stays.')),
                 btn('Set up again…', () => send('setup'), 'uw-btn-sm'))),
+            // (29 nov.) la version du Microsoft Store : Windows ne retire pas les plugins mis dans le dossier de l'utilisateur
+            U.store ? h('div', { class: 'uw-card' }, h('div', { class: 'uw-row' },
+                h('div', { class: 'uw-grow' }, h('div', { class: 'uw-card-title' }, 'Remove plugins'), h('div', { class: 'uw-card-sub' }, 'Before you uninstall Uppwind Link: removes its VST3 plugins from your plug-in folder, and that folder from FL Studio’s list.')),
+                btn('Remove plugins', () => send('removeplugins'), 'uw-btn-sm'))) : null,
         ];
     }
 
@@ -506,6 +520,11 @@
             return;
         }
         // (9 nov., audit F2) le nouveau code : cache, comme toujours ; la relecture le montre
+        // (29 nov.) le retrait des plugins (la version du Store) : ce qui a ete fait
+        if (msg.type === 'plugins-removed') {
+            toast((msg.lines || []).join(' '), 'is-neon');
+            return;
+        }
         if (msg.type === 'newcode') {
             W.reveal = false;
             toast('New pairing code: the old one no longer works. Copy this one and paste it in the studio (Settings › Uppwind Link › Plugin windows).', 'is-neon');

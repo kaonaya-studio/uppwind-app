@@ -102,6 +102,9 @@ pub enum Request {
     NewCode,
     /// (11 nov., discord.rs) permettre ou retirer la presence Discord ; seulement depuis la fenetre d'etat
     Discord(bool),
+    /// (29 nov.) la version du Microsoft Store : retirer les plugins (et leur dossier des chemins de FL Studio) avant de
+    /// desinstaller l'appli, que Windows ne sait pas faire ; seulement depuis la fenetre d'etat
+    RemovePlugins,
     /// (11 nov., update.rs) lire la derniere version publiee (GitHub) ; seulement depuis la fenetre d'etat
     CheckUpdate,
     /// installer la version trouvee (la page ne dit ni laquelle ni ou : le compagnon l'a lue lui-meme)
@@ -141,6 +144,7 @@ pub fn parse(page: Page, raw: &str) -> Result<Request, String> {
         "arm" => Request::Arm(v["on"].as_bool().ok_or("arm needs on: true or false")?),
         "newcode" => Request::NewCode,
         "discord" => Request::Discord(v["on"].as_bool().ok_or("discord needs on: true or false")?),
+        "removeplugins" => Request::RemovePlugins,
         "checkupdate" => Request::CheckUpdate,
         "update" => Request::Update,
         "autoupdate" => Request::AutoUpdate(v["on"].as_bool().ok_or("autoupdate needs on: true or false")?),
@@ -184,7 +188,7 @@ fn allowed(page: Page, r: &Request) -> bool {
         // parle qu'au serveur WebSocket, sans aucune de ces commandes)
         Page::Status => matches!(
             r,
-            Ready | Init | Recheck | Open(_) | CopyCode | Close | Autostart(_) | SetupAgain | Arm(_) | NewCode | Discord(_) | CheckUpdate | Update | AutoUpdate(_) | Window(_)
+            Ready | Init | Recheck | Open(_) | CopyCode | Close | Autostart(_) | SetupAgain | Arm(_) | NewCode | Discord(_) | CheckUpdate | RemovePlugins | Update | AutoUpdate(_) | Window(_)
         ),
         Page::Uninstall => matches!(r, Ready | Init | Confirm | Cancel | Close),
     }

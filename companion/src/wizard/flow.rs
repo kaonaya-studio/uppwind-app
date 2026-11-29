@@ -176,6 +176,12 @@ pub fn install(env: &Env, src: &Path, c: &Choices, h: &dyn Hooks) -> Outcome {
     if let Some(l) = h.stop_running() {
         o.done.push(l);
     }
+    // (29 nov.) la version du Microsoft Store : le paquet est deja installe (pas de copie, ni raccourci, ni demarrage avec
+    // Windows, ni entree « Applications installees » : Windows les tient) ; seulement les DAW, les reglages de FL et
+    // les plugins, puis le compagnon lui-meme est relance en fond depuis le paquet.
+    if crate::STORE {
+        return install_store(env, src, c, h, o);
+    }
     h.progress("Copying Uppwind Link to your user folder");
     match install::install(&env.dirs, src) {
         Ok(l) => o.done.extend(l),
@@ -249,6 +255,38 @@ pub fn install(env: &Env, src: &Path, c: &Choices, h: &dyn Hooks) -> Outcome {
     o.ok = o.errors.is_empty();
     o
 }
+
+/// (29 nov.) « Install » de la version du Store : les DAW coches, les plugins (le dossier VST3 de l'utilisateur, et ce
+/// dossier ajoute aux chemins de FL Studio : plugin_install), puis ce compagnon relance en fond (l'exe du paquet).
+fn install_store(env: &Env, src: &Path, c: &Choices, h: &dyn Hooks, mut o: Outcome) -> Outcome {
+    h.progress("Setting up your DAWs");
+    let report = daws(env, c, &mut o);
+    if c.wants_plugins() {
+        h.progress("Installing the Uppwind Link plugins");
+        install_plugins(env, &mut o, &|l| h.progress(l));
+    }
+    o.done.push("Start with Windows: Windows Settings › Apps › Startup › Uppwind Link.".into());
+    h.progress("Starting Uppwind Link");
+    let mut args: Vec<String> = vec!["--background".into(), "--replace".into()];
+    args.extend(env.extra_args.iter().cloned());
+    match h.start(src, &args) {
+        Ok(p) => o.port = p,
+        Err(e) => o.errors.push(e),
+    }
+    o.todo = todo(env, c, report.as_ref(), &o);
+    o.ok = o.errors.is_empty();
+    // les lancements suivants (sans option) ouvrent l'appli, plus cette fenetre (wizard::early, store_setup_done)
+    if o.ok {
+        let _ = crate::state_file::update(&env.state_file, |v| {
+            v[STORE_SETUP_KEY] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+            true
+        });
+    }
+    o
+}
+
+/// (29 nov.) La clé du fichier d'etat qui dit que la version du Store a deja fait son installation (sa version).
+pub const STORE_SETUP_KEY: &str = "storeSetup";
 
 fn script_line(t: &Target) -> String {
     let label = t.daw.label();
@@ -480,7 +518,8 @@ fn todo(env: &Env, c: &Choices, r: Option<&Report>, o: &Outcome) -> Vec<Todo> {
                 lines.push("FL Studio: Options › Manage plugins › Find installed plugins (or restart FL Studio).".to_string());
             }
             if live {
-                lines.push("Ableton Live: Settings › Plug-Ins: Use VST3 Plug-In System Folders on, then Rescan.".to_string());
+                // (29 nov.) la version du Store : le dossier VST3 de l'utilisateur, que Live ne parcourt pas de lui-meme
+                lines.push(if crate::STORE { crate::plugin_install::LIVE_HINT.to_string() } else { "Ableton Live: Settings › Plug-Ins: Use VST3 Plug-In System Folders on, then Rescan.".to_string() });
             }
             if mac && !env.component_bundle.is_empty() {
                 lines.push("Logic Pro: restart it, it checks new Audio Units when it starts (Logic Pro › Settings › Plug-in Manager lists them).".to_string());
@@ -823,6 +862,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "store", ignore = "the GitHub install flow (copy, shortcut, uninstall)")]
     fn install_then_uninstall_leaves_the_machine_as_it_was() {
         let root = temp_root("flow");
         let (probe, dirs) = machine(&root, false);
@@ -930,6 +970,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "store", ignore = "the GitHub install flow (copy, shortcut, uninstall)")]
     fn fl_open_blocks_its_settings_but_not_the_rest_and_blocks_the_uninstall() {
         let root = temp_root("flow-flopen");
         let (probe, dirs) = machine(&root, true);
@@ -985,6 +1026,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "store", ignore = "the GitHub install flow (copy, shortcut, uninstall)")]
     fn the_sandbox_simulates_the_daws_and_carries_its_folder() {
         let root = temp_root("flow-sandbox");
         let (probe, dirs) = machine(&root, false);
@@ -1014,6 +1056,7 @@ mod tests {
     /// (29 oct.) les plugins Uppwind Link : installes avec le reste (dans un dossier d'essai, sans invite), dits dans ce
     /// qui reste a faire, retires par la desinstallation ; ceux d'un autre, laisses.
     #[test]
+    #[cfg_attr(feature = "store", ignore = "the GitHub install flow (copy, shortcut, uninstall)")]
     fn the_plugins_come_with_the_install_and_go_with_the_uninstall() {
         let root = temp_root("flow-plugins");
         let (probe, dirs) = machine(&root, false);

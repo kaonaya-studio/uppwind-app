@@ -110,6 +110,14 @@ default-features = false
 version = "0.62"
 features = ["Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"]
 
+# (29 nov. 2026) La compilation du Microsoft Store (MSIX, signee par Microsoft) : `cargo build --release --features store`.
+# Sans elle (l'exe de GitHub, macOS) rien ne change. Avec : pas de mise a jour integree (le Store met a jour), les plugins
+# dans le dossier VST3 de l'utilisateur (%LOCALAPPDATA%\Programs\Common\VST3, sans administrateur) et ce dossier ajoute
+# aux chemins de FL Studio, ni --install / --autostart / --uninstall (le paquet installe ; Windows lance au demarrage).
+# L'etude : a-lire/etude-store-uppwind-link.md.
+[features]
+store = []
+
 [profile.release]
 opt-level = 3
 codegen-units = 4

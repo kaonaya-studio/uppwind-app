@@ -78,7 +78,8 @@ pub const STATE_KEY: &str = "autoUpdate";
 /// signature : sans elle, l'empreinte viendrait de la meme release que l'exe, et quelqu'un qui tiendrait le compte
 /// GitHub installerait sans un clic son propre programme sur chaque ordinateur. Une case cochee par une version d'avant
 /// ne fait rien tant qu'elle n'est pas proposee.
-pub const AUTO_AVAILABLE: bool = !UPDATE_KEYS.is_empty();
+/// (29 nov.) La version du Microsoft Store (crate::STORE) : jamais, le Store met a jour.
+pub const AUTO_AVAILABLE: bool = !UPDATE_KEYS.is_empty() && !crate::STORE;
 
 const MAX_API: usize = 1024 * 1024;
 const MAX_SUMS: usize = 16 * 1024;
@@ -329,12 +330,14 @@ pub struct View {
     pub error: Option<String>,
     /// la derniere mise a jour faite par `--self-update` (son fichier de compte rendu)
     pub last: Option<Value>,
+    /// (29 nov.) la version du Microsoft Store : le Store met a jour, la fenetre le dit (rien n'est verifie ici)
+    pub store: bool,
 }
 
 pub fn view(state_file: Option<&Path>, updates_dir: Option<&Path>) -> View {
     let s = state();
     View {
-        supported: cfg!(windows),
+        supported: cfg!(windows) && !crate::STORE,
         auto: state_file.is_some_and(auto_on),
         auto_available: AUTO_AVAILABLE,
         checking: s.checking,
@@ -344,6 +347,7 @@ pub fn view(state_file: Option<&Path>, updates_dir: Option<&Path>) -> View {
         checked_ago_s: s.checked.map(|t| t.elapsed().as_secs()),
         error: s.error.clone(),
         last: updates_dir.and_then(|d| crate::state_file::read(&d.join(LAST_NAME))).filter(|v| v["version"].is_string()),
+        store: crate::STORE,
     }
 }
 
@@ -378,6 +382,10 @@ pub struct Check {
 
 /// Lit la derniere release (une requete a l'API de GitHub). Une seule verification a la fois.
 pub fn check_now() -> Result<Check, String> {
+    // (29 nov.) la version du Store ne demande rien a GitHub
+    if crate::STORE {
+        return Err(crate::STORE_UPDATES.into());
+    }
     {
         let mut s = state();
         if s.checking || s.installing() {
@@ -492,6 +500,11 @@ pub const WAIT_BUSY: &str = "A studio is connected: the automatic update waits u
 /// `--check-update [--download <dossier>]` (la console) : lit la derniere release ; avec --download, la telecharge et
 /// la verifie dans ce dossier, sans rien installer ni lancer. → le code de sortie (0 : a jour ou verifiee).
 pub fn console(download: Option<&Path>) -> i32 {
+    if crate::STORE {
+        let _ = download;
+        eprintln!("Uppwind Link {} · {}", env!("CARGO_PKG_VERSION"), crate::STORE_UPDATES);
+        return 1;
+    }
     // (11 nov., relecture du Mac) ailleurs que sous Windows rien n'est demande a GitHub : on le dit tout de suite, avec
     // la page des versions, au lieu d'annoncer une question qui ne part pas
     if !cfg!(windows) {
@@ -633,6 +646,10 @@ pub fn check_keys(keys: &[&str]) -> Result<(), String> {
 /// `extra_args` : ceux du bac a sable. `busy` (la mise a jour automatique seulement) : relu juste avant de lancer le
 /// nouvel exe ; true (un studio est connecte) → rien n'est lance, l'erreur `WAIT_BUSY`. → une ligne pour la page.
 pub fn download_and_start(updates: &Path, show: bool, extra_args: &[String], busy: Option<&dyn Fn() -> bool>) -> Result<String, String> {
+    if crate::STORE {
+        let _ = (updates, show, extra_args, busy);
+        return Err(crate::STORE_UPDATES.into());
+    }
     let rel = {
         let mut s = state();
         if s.installing() {
@@ -1208,7 +1225,7 @@ mod tests {
     #[test]
     fn the_production_keys_are_publishable_and_never_the_test_keys() {
         assert!(!UPDATE_KEYS.contains(&TEST_PUB_A) && !UPDATE_KEYS.contains(&TEST_PUB_B), "a test key in UPDATE_KEYS");
-        assert_eq!(AUTO_AVAILABLE, !UPDATE_KEYS.is_empty());
+        assert_eq!(AUTO_AVAILABLE, !UPDATE_KEYS.is_empty() && !crate::STORE);
         if !UPDATE_KEYS.is_empty() {
             assert_eq!(check_keys(UPDATE_KEYS), Ok(()));
         }

@@ -156,6 +156,8 @@ pub struct Model {
     pub ports: Ports,
     /// (29 oct.) les plugins Uppwind Link (VST3) ; (10 nov.) sous macOS, leurs Audio Units aussi (`au`)
     pub plugins: PluginItem,
+    /// (29 nov.) la version du Microsoft Store : ni copie, ni demarrage avec Windows par le compagnon (le paquet, Windows)
+    pub store: bool,
 }
 
 /// Les noms de ports « presque justes » (comme le guide du studio, link-setup.js portReport) : on les montre pour qu'on
@@ -239,6 +241,7 @@ impl Model {
             daws,
             ports: Ports { link, back, near, loopmidi_installed: r.midi.loopmidi.is_some(), loopmidi_running: r.midi.loopmidi_running },
             plugins: PluginItem::from_reports(&r.plugins, r.component.as_ref()),
+            store: crate::STORE,
         }
     }
 
@@ -570,6 +573,7 @@ pub(crate) mod tests {
                 loopmidi_running: ports_ok,
             },
             plugins: PluginItem::default(),
+            store: false,
         }
     }
 

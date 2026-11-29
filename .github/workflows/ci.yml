@@ -50,6 +50,13 @@ jobs:
       # HKCU\Software\UppwindLinkTest on the runner and deletes it
       - name: Companion tests
         run: cargo test --release --locked --manifest-path companion/Cargo.toml
+      # (29 Nov) the windows' script must parse: an unescaped apostrophe left the installer and status windows blank in 0.4.16
+      - name: Window scripts parse
+        shell: bash
+        run: for f in companion/src/ui/web/*.js; do node --check "$f"; done
+      # (29 Nov) the Microsoft Store build (--features store): no built-in updates, the user's VST3 folder
+      - name: Companion tests (Microsoft Store build)
+        run: cargo test --release --locked --manifest-path companion/Cargo.toml --features store
       # into a folder of the runner (--plugins-dir: never Program Files, never an administrator prompt)
       - name: The companion installs the plugins it carries, byte for byte, and removes them
         run: |

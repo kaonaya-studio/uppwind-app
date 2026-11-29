@@ -30,6 +30,7 @@
 pub mod ableton;
 pub mod env;
 pub mod fl;
+pub mod fl_paths;
 pub mod fl_settings;
 pub mod scripts;
 pub mod winsys;
