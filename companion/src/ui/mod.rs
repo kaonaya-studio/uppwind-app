@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Uppwind
-//! Les fenetres du compagnon : une fenetre WebView2 (wry) dans une fenetre tao, la page tiree de l'exe.
+//! Les fenetres du compagnon. Ce qu'elles montrent et font est decide sans fenetre (pages.rs, ipc.rs) ; elles sont
+//! dessinees :
+//!   - sous Windows (29 nov., 0.4.18) : par des controles Windows natifs (native/), sans WebView2 ni aucun moteur web ;
+//!   - sous macOS : par une page WKWebView (wry) dans une fenetre tao, la page tiree de l'exe (web/).
 //!
-//! Securite (la page n'a aucun pouvoir propre ; tout passe par ipc.rs, verifie) :
-//!   - aucune page distante : le HTML est une chaine de l'exe (web/), chargee par NavigateToString (origine « null ») ;
+//! Securite de la page macOS (elle n'a aucun pouvoir propre ; tout passe par ipc.rs, verifie) :
+//!   - aucune page distante : le HTML est une chaine de l'exe (web/), chargee comme une page « null » ;
 //!   - CSP : default-src 'none', le script et le style seulement avec le nonce de ce lancement, les images en data: ;
 //!   - aucune navigation (seulement le chargement de la page elle-meme, une fois : data:text/html), aucune nouvelle
 //!     fenetre, aucun telechargement, aucune permission (micro, camera…), aucun fichier depose ;
-//!   - pas d'outils de developpement dans l'exe publie, pas de menu contextuel, pas de raccourcis du navigateur ;
+//!   - pas d'outils de developpement dans l'exe publie, pas de menu contextuel ;
 //!   - les messages de la page arrivent par l'IPC de wry, dans le processus : aucun port, aucun point d'entree HTTP.
-//! Les donnees de WebView2 : un dossier temporaire efface a la fin (installation, desinstallation), ou
-//! %LOCALAPPDATA%\Uppwind Link\webview (la fenetre d'etat ; la desinstallation l'efface).
+//! Sous Windows, les memes commandes (le meme JSON) passent par le meme filtre (ipc::parse).
+//! Les pages web restent dans l'exe Windows pour --ui-preview (des fichiers HTML pour un navigateur sans tete).
 
 pub mod ipc;
+#[cfg(windows)]
+pub mod native;
 pub mod pages;
 pub mod preview;
 
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 const CSS: &str = include_str!("web/app.css");
 const JS: &str = include_str!("web/app.js");
@@ -55,20 +62,21 @@ pub fn html(page: ipc::Page, nonce: &str, preview: Option<&str>) -> String {
 }
 
 /// Le message que la page recoit (window.__uwl.recv) : du JSON, qui est du JavaScript valide.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn script_for(v: &Value) -> String {
     format!("window.__uwl&&window.__uwl.recv({v})")
 }
 
-/// La version de WebView2 installee ; None : absente (la console prend le relais).
+/// Une fenetre d'installation existe sur ce systeme (Windows : les fenetres natives) ; sinon la console prend le
+/// relais (macOS).
+pub fn has_windows() -> bool {
+    cfg!(windows)
+}
+
+/// (macOS) Le module `win` (la vue web) la cite encore : jamais de WebView2 hors de Windows.
+#[cfg(target_os = "macos")]
 pub fn webview2_version() -> Option<String> {
-    #[cfg(windows)]
-    {
-        wry::webview_version().ok().filter(|v| !v.is_empty())
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
+    None
 }
 
 /// La console de ce processus, s'il est seul a l'avoir (un double-clic) : cachee et lachee. Jamais celle d'un terminal.
@@ -214,11 +222,12 @@ pub fn shot_path() -> Option<PathBuf> {
     raw.iter().position(|a| a == "--shot").and_then(|i| raw.get(i + 1)).map(PathBuf::from)
 }
 
-/// Le dossier des donnees de WebView2 d'une fenetre d'installation ou de desinstallation : dans le bac a sable, sinon
+/// (macOS) Le dossier des donnees de la vue web d'une fenetre d'installation ou de desinstallation : dans le bac a sable, sinon
 /// un dossier a ce processus (efface a la fin) sous %LOCALAPPDATA%\Uppwind Link Setup (ou UWC_INSTALL_ROOT), a cote du
 /// dossier de l'application et pas dedans : la desinstallation l'efface, et une installation annulee n'en laisse pas.
 /// (27 nov.) plus dans %TEMP% : un profil WebView2 dans le dossier temporaire est un signe que relevent les bacs a sable
 /// d'analyse (Hybrid Analysis, api-25) ; %TEMP% seulement si LOCALAPPDATA manque.
+#[cfg(target_os = "macos")]
 pub fn setup_data_dir() -> PathBuf {
     match crate::wizard::sandbox() {
         Some(d) => d.join("setup-webview"),
@@ -226,13 +235,14 @@ pub fn setup_data_dir() -> PathBuf {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 /// (pure) Le dossier parent de `setup_data_dir` : `<local>\Uppwind Link Setup`, sinon `<temp>\Uppwind Link Setup`.
 fn setup_data_parent(dirs: Option<&crate::install::Dirs>, temp: &Path) -> PathBuf {
     dirs.map(|d| d.local.as_path()).unwrap_or(temp).join("Uppwind Link Setup")
 }
 
-/// Efface un dossier de donnees de WebView2 (ses processus le lachent une seconde apres la fermeture) ; s'il est encore
-/// tenu, apres la sortie.
+/// (macOS) Efface un dossier de donnees de la vue web ; s'il est encore tenu, apres la sortie.
+#[cfg(target_os = "macos")]
 pub fn remove_data_dir(dir: &Path) {
     for _ in 0..30 {
         if !dir.exists() || std::fs::remove_dir_all(dir).is_ok() {
@@ -246,10 +256,12 @@ pub fn remove_data_dir(dir: &Path) {
     crate::wizard::cleanup_after_exit(&[], &[], &[dir.to_path_buf()]);
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
+pub use native::{apply as apply_out, event_loop, run_page, smoke_test, UiWindow, UserEvent};
+#[cfg(target_os = "macos")]
 pub use win::{apply as apply_out, event_loop, run_page, smoke_test, UiWindow, UserEvent};
 
-/// Une boite de message (la fenetre d'etat sans WebView2).
+/// Une boite de message (une fenetre qui n'a pas pu s'ouvrir).
 pub fn message_box(title: &str, text: &str) {
     #[cfg(windows)]
     unsafe {
@@ -261,10 +273,11 @@ pub fn message_box(title: &str, text: &str) {
     let _ = (title, text);
 }
 
-/// (26 oct.) macOS : le meme module, sur WKWebView (wry) et AppKit (tao). Differences : la boucle tourne sur le fil
-/// principal (AppKit l'exige ; `run_window` n'ouvre pas de fil), pas d'icone tiree des ressources de l'exe, pas de
-/// reglage des raccourcis du navigateur (propre a WebView2). Construit, pas encore essaye a l'ecran.
-#[cfg(any(windows, target_os = "macos"))]
+/// (26 oct.) macOS : les fenetres sur WKWebView (wry) et AppKit (tao). La boucle tourne sur le fil principal (AppKit
+/// l'exige ; `run_window` n'ouvre pas de fil), pas d'icone tiree des ressources de l'exe. Construit, pas encore essaye
+/// a l'ecran. (29 nov., 0.4.18) Windows n'y passe plus (native/) : ses branches `cfg(windows)` sont celles de la
+/// 0.4.17, laissees telles quelles pour que le code macOS ne change pas.
+#[cfg(target_os = "macos")]
 mod win {
     use super::ipc::{self, Request};
     use super::pages::{run_job, Out, View};

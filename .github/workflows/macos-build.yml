@@ -437,7 +437,7 @@ jobs:
             ditto "$RUNNER_TEMP/build/Uppwind Link.$k" "$STAGE/Uppwind Link.$k"
             codesign --verify --deep --strict "$STAGE/Uppwind Link.$k"
           done
-          cp README.md LICENSE LICENSE-EXCEPTION.txt LICENSE-EXCEPTION-PLUGINS.txt LICENSE-EXCEPTION-HOST.txt LICENSE-MIT THIRD-PARTY-NOTICES.txt "$STAGE/"
+          cp README.md LICENSE LICENSE-EXCEPTION-PLUGINS.txt LICENSE-EXCEPTION-HOST.txt LICENSE-MIT THIRD-PARTY-NOTICES.txt "$STAGE/"
           cp plugin/THIRD-PARTY-NOTICES.txt "$STAGE/THIRD-PARTY-NOTICES-PLUGINS.txt"
           ok=0
           for i in 1 2 3; do

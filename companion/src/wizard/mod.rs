@@ -433,9 +433,9 @@ pub fn cleanup_after_exit(files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[Pa
     }
 }
 
-/// La fenetre d'installation (WebView2 present), sinon l'installation dans la console.
+/// La fenetre d'installation (Windows), sinon l'installation dans la console (macOS).
 fn run_wizard(installed: Option<String>) -> i32 {
-    if crate::ui::webview2_version().is_none() {
+    if !crate::ui::has_windows() {
         return console_install(installed, true);
     }
     // la console d'un double-clic disparait tout de suite (la machine se lit en ~0,2 s, avant la fenetre)
@@ -788,7 +788,7 @@ fn uninstall_main(quiet: bool) -> i32 {
             return 1;
         }
     };
-    if !quiet && firstrun::console_is_ours() && crate::ui::webview2_version().is_some() {
+    if !quiet && firstrun::console_is_ours() && crate::ui::has_windows() {
         crate::ui::hide_console();
         return crate::ui::run_page(Box::new(crate::ui::pages::UninstallPage::new()));
     }

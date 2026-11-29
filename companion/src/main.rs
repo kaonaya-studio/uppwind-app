@@ -16,7 +16,7 @@
 //!             --demo (une fausse fenetre, sans Live) · --seconds S
 //!   installer (install.rs) : --install · --uninstall · --autostart on|off [--background] · --background · --stop
 //!             --pairing-code (le code du fichier d'etat : un compagnon en fond ne l'ecrit jamais dans son journal)
-//!   --license : la licence (GPL-3.0-or-later), la permission pour WebView2, la licence MIT des scripts des DAW, les
+//!   --license : la licence (GPL-3.0-or-later), la permission de l'hote VST3, la licence MIT des scripts des DAW, les
 //!             bibliotheques et leurs licences
 //!   scripts des DAW (setup/) : --setup [--apply] [--remove] [--json] [--daw ableton|fl|all] [--force] [--fl-settings]
 //!   le retour audio sans cable (audio/) : --capture-test PID|NOM|tone [--seconds N] · --tone · serveur : --test-tone
@@ -83,10 +83,10 @@ use std::time::{Duration, Instant};
 
 /// La ligne de licence (GPL v3 « How to apply ») : la banniere, --help et --license.
 pub const NOTICE: &str = "Copyright (C) 2026 Uppwind. Free software under the GNU General Public License, version 3 or (at your option) any later version, with ABSOLUTELY NO WARRANTY: run with --license for the details.";
-/// --license : la licence, la permission pour le chargeur de WebView2, la licence MIT des scripts des DAW (que l'exe
-/// embarque pour --setup), les bibliotheques et leurs licences.
+/// --license : la licence, la permission de l'hote VST3, la licence MIT des scripts des DAW (que l'exe embarque pour
+/// --setup), les bibliotheques et leurs licences. (29 nov., 0.4.18) Plus de permission pour le chargeur de WebView2 :
+/// les fenetres sont natives, l'exe ne le lie plus.
 const LICENSE_TEXT: &str = include_str!("../../LICENSE");
-const EXCEPTION_TEXT: &str = include_str!("../../LICENSE-EXCEPTION.txt");
 const SCRIPTS_LICENSE_TEXT: &str = include_str!("../../LICENSE-MIT");
 const NOTICES_TEXT: &str = include_str!("../../THIRD-PARTY-NOTICES.txt");
 /// (29 oct.) la permission des plugins (n'importe quel hote VST 3 ou CLAP peut les charger), quand l'exe les embarque
@@ -368,7 +368,7 @@ fn parse_args() -> Result<Args, String> {
                 // (29 oct.) ecrit sans println! : une sortie fermee en route (`--license | head`) n'est pas une panique
                 use std::io::Write as _;
                 let mut t = format!(
-                    "Uppwind Link companion {}\n{NOTICE}\nSource code: {}\n\n{LICENSE_TEXT}\n\n{EXCEPTION_TEXT}\n\n{HOST_EXCEPTION_TEXT}\n\n{SCRIPTS_LICENSE_TEXT}\n\n{NOTICES_TEXT}\n",
+                    "Uppwind Link companion {}\n{NOTICE}\nSource code: {}\n\n{LICENSE_TEXT}\n\n{HOST_EXCEPTION_TEXT}\n\n{SCRIPTS_LICENSE_TEXT}\n\n{NOTICES_TEXT}\n",
                     env!("CARGO_PKG_VERSION"),
                     env!("CARGO_PKG_REPOSITORY")
                 );
@@ -764,7 +764,7 @@ fn run_installer(a: &Args) -> i32 {
     }
 }
 
-/// (26 oct.) Les DLL chargees en cours de route (LoadLibrary par nom : uxtheme.dll de tao, celles de WebView2…)
+/// (26 oct.) Les DLL chargees en cours de route (LoadLibrary par nom : uxtheme.dll de tao…)
 /// viennent de System32 seulement, jamais du dossier de l'exe : un exe telecharge tourne depuis Telechargements, ou
 /// n'importe quoi peut etre pose a cote. Les DLL importees le sont deja (/DEPENDENTLOADFLAG:0x800, .cargo/config.toml).
 #[cfg(windows)]
@@ -1160,8 +1160,7 @@ fn main() {
         let (sh, sh2) = (shared.clone(), shared.clone());
         host::watch_arming(Box::new(move || sh.arming.armed()), Box::new(move || sh2.arming.studios()));
     }
-    // (24 oct.) avec l'icone : l'icone et la fenetre d'etat sur un fil a elles (STA pour WebView2 ; ce fil-ci garde son
-    // MTA) ; quand l'icone quitte, tout s'arrete. Le code n'y est que montre (la fenetre, le bouton Copy), jamais ecrit.
+    // (24 oct.) avec l'icone : l'icone et la fenetre d'etat sur un fil a elles (ce fil-ci garde son MTA) ; quand l'icone quitte, tout s'arrete. Le code n'y est que montre (la fenetre, le bouton Copy), jamais ecrit.
     #[cfg(windows)]
     if let (Some(mode), Some(guard)) = (app, guard) {
         let sh = shared.clone();

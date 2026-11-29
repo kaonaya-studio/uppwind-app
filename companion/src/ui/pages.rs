@@ -25,6 +25,7 @@ pub enum Out {
     /// un travail dans un fil
     Run(Job),
     /// (11 nov.) la barre de titre de la page : reduire, agrandir, deplacer, tirer un bord
+    #[cfg_attr(windows, allow(dead_code))]
     Window(WinAction),
 }
 
@@ -93,6 +94,7 @@ pub trait View {
         vec![Out::Send(json!({ "type": "progress", "line": line }))]
     }
     /// (11 nov.) false : la fenetre sans le cadre de Windows (la page dessine sa barre de titre et ses boutons)
+    #[cfg_attr(windows, allow(dead_code))]
     fn decorated(&self) -> bool {
         true
     }
@@ -254,6 +256,7 @@ impl View for StatusPage {
     fn size(&self) -> (f64, f64) {
         (680.0, 640.0)
     }
+    #[cfg_attr(windows, allow(dead_code))]
     fn decorated(&self) -> bool {
         false
     }

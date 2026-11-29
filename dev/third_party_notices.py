@@ -209,15 +209,9 @@ def chosen(name, ver, d, lic):
     raise SystemExit("%s %s: licence %r is not handled: check it is GPL-3.0 compatible and add it here" % (name, ver, lic))
 
 
-# Not a crate: a Microsoft binary that webview2-com-sys ships and that is linked statically into the companion.
-WEBVIEW2_LOADER = [
-    "Microsoft WebView2 loader: WebView2LoaderStatic.lib (x64), from Microsoft's WebView2 SDK (NuGet package",
-    "Microsoft.Web.WebView2), shipped inside the webview2-com-sys crate and linked statically into",
-    "uppwind-companion.exe. Copyright (C) Microsoft Corporation. Used under the WebView2 SDK's licence:",
-    "https://www.nuget.org/packages/Microsoft.Web.WebView2 (see its LICENSE.txt). It finds and starts the",
-    "WebView2 Runtime that Windows provides; no part of the runtime is in the program. The companion's licence",
-    "allows this link: see the additional permission under GNU GPL version 3 section 7 in LICENSE-EXCEPTION.txt.",
-]
+# (29 Nov 2026, 0.4.18) no Microsoft binary any more: the Windows windows are native controls, and nothing links the
+# WebView2 loader (WebView2LoaderStatic.lib) that webview2-com-sys shipped; LICENSE-EXCEPTION.txt, its additional
+# permission, is gone with it.
 
 # (19 Nov 2026) the MIT licence of the VST 3 SDK's interfaces: in both notices (the plugins, and the companion that
 # hosts VST 3 plugins itself)
@@ -253,7 +247,9 @@ COMPANION_HEAD = [
     "zmij is a Rust port of Victor Zverovich's Zmij (C++, MIT licence).", "",
     "option-ext (macOS program only) is under the Mozilla Public License 2.0 (text below), used unmodified: its source",
     "code is available from crates.io (https://crates.io/crates/option-ext) and from its repository given in the list.",
-    "The MPL-2.0 allows its combination with the GPL (its section 3.3).", ""] + WEBVIEW2_LOADER + ["",
+    "The MPL-2.0 allows its combination with the GPL (its section 3.3).", "",
+    "The Windows program links no proprietary component: its windows are drawn with Windows' own controls (since",
+    "0.4.18; earlier versions linked Microsoft's WebView2 loader). WKWebView, on macOS, is part of the system.", "",
     "The scripts for Ableton Live and FL Studio (ableton/UppwindLink/, fl-studio/, shared/) are under the MIT",
     "licence (LICENSE-MIT), also the copies that the companion embeds and installs (--setup). They, the dev tool",
     "and the tests use only the Python standard library.", "",
