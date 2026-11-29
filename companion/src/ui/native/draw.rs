@@ -922,6 +922,12 @@ impl Native {
         Ok(Native { top, head, body, foot, fonts: Fonts::new(dpi), shown: None })
     }
 
+    /// Les controles Windows vraiment crees dans le corps et le pied (l'essai --smoke-test : une page sans aucun
+    /// controle n'est pas « dessinee », comme les fenetres vides de la 0.4.16).
+    pub fn controls(&self) -> usize {
+        self.body.st.borrow().controls.len() + self.foot.st.borrow().controls.len()
+    }
+
     /// Dessine cette page (rien si elle n'a pas change, a la meme taille). `force` : la taille ou l'echelle a change.
     pub fn draw(&mut self, doc: &Doc, force: bool) {
         let mut client = RECT::default();

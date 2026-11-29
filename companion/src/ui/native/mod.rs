@@ -167,7 +167,8 @@ impl UiWindow {
         let mut ui = self.ui.borrow_mut();
         let drawn = ui.r.recv(v);
         ui.redraw(false);
-        if drawn && !ui.ready_sent {
+        // « ready » : une vraie page, et des controles a l'ecran (CreateWindowExW peut echouer sans bruit)
+        if drawn && !ui.ready_sent && ui.native.controls() > 0 {
             ui.ready_sent = true;
             let _ = ui.proxy.send_event(UserEvent::Ipc(r#"{"cmd":"ready"}"#.into()));
         }
@@ -181,6 +182,11 @@ impl UiWindow {
         for c in cmds {
             let _ = ui.proxy.send_event(UserEvent::Ipc(c));
         }
+    }
+
+    /// Les controles Windows a l'ecran (corps et pied).
+    pub fn controls(&self) -> usize {
+        self.ui.borrow().native.controls()
     }
 
     /// La fenetre a change de taille ou d'echelle.
@@ -277,7 +283,7 @@ fn run_window_here(mut view: Box<dyn View + Send>, smoke: bool) -> i32 {
             Event::UserEvent(UserEvent::Ipc(raw)) => match ipc::parse(win.page, &raw) {
                 Ok(Request::Ready) => {
                     if smoke && !rendered {
-                        println!("smoke test: the {} window drew itself in {} ms (native Windows controls)", win.page.name(), t0.elapsed().as_millis());
+                        println!("smoke test: the {} window drew itself in {} ms ({} native Windows controls)", win.page.name(), t0.elapsed().as_millis(), win.controls());
                         deadline = Some(Instant::now() + Duration::from_secs(3));
                         *cf = ControlFlow::WaitUntil(deadline.unwrap());
                         if let Some(p) = shot_path() {
