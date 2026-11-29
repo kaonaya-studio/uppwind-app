@@ -440,6 +440,21 @@ mod win {
                     }
                 });
             }
+            // (29 nov., 0.4.18) lancee avec --replace (fin d'une installation ou d'une mise a jour) : les restes de la mise
+            // a jour (l'exe telecharge, la copie d'avant mise de cote), effaces ici quand ils ne sont plus tenus (30 s au
+            // plus), au lieu du « cmd /c ping & del » que l'exe telecharge lancait avant de sortir
+            // (jamais la version du Store : ce dossier serait celui d'une installation classique, pas le sien)
+            if mode.replace && !crate::STORE {
+                if let Ok(me) = std::env::current_exe() {
+                    let app = d.app_dir();
+                    std::thread::spawn(move || {
+                        let n = crate::wizard::sweep_update_leftovers(&app, &me, crate::wizard::VERSION, 60, Duration::from_millis(500));
+                        if n > 0 {
+                            crate::log(&format!("update: removed {n} file(s) left by the update"));
+                        }
+                    });
+                }
+            }
         }
         let c = run_loop(mode, Some(&guard), port, false);
         drop(guard);

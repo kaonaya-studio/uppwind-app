@@ -233,16 +233,103 @@ fn observe(force_double_click: bool) -> firstrun::Seen {
 /// pas au fils : un programme qui lit notre sortie par un tube (un script, un test) attendrait sinon la fin du
 /// compagnon lance, qui tient le tube ouvert.
 pub fn spawn_detached(exe: &Path, args: &[String]) -> Result<u32, String> {
-    let mut c = std::process::Command::new(exe);
-    c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        keep_std_handles();
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        c.creation_flags(0x0000_0008 | 0x0000_0200);
+        spawn_detached_win(exe, args)
     }
-    c.spawn().map(|ch| ch.id()).map_err(|e| format!("cannot start {} ({e})", exe.display()))
+    #[cfg(not(windows))]
+    {
+        let mut c = std::process::Command::new(exe);
+        c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.spawn().map(|ch| ch.id()).map_err(|e| format!("cannot start {} ({e})", exe.display()))
+    }
+}
+
+/// (29 nov., 0.4.18) Windows : CreateProcessW sans aucune poignee heritee (bInheritHandles = FALSE) ni poignee standard
+/// (pas de STARTF_USESTDHANDLES), DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP comme avant : le fils ne recoit plus les
+/// trois poignees NUL heritees que passait std::process::Command, rien d'autre ne change (sans console, le meme dossier
+/// courant, le meme environnement). Ce n'est PAS un correctif d'Hybrid Analysis : son signal api-0 (« Writes data to a
+/// remote process », 0x11C0 octets puis 8 vers la copie lancee) est identique avant et apres ce changement (rapports
+/// 6b0c8e22… et 6b0c973f…), et il apparait pour toute creation de processus dans ce bac a sable, y compris
+/// msedgewebview2.exe → msedgewebview2.exe. Qui ecrit ces octets n'est pas etabli ; rien de notre appel ne les provoque.
+#[cfg(windows)]
+fn spawn_detached_win(exe: &Path, args: &[String]) -> Result<u32, String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{CreateProcessW, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW};
+    let app: Vec<u16> = exe.as_os_str().encode_wide_z();
+    let mut line: Vec<u16> = command_line(&exe.to_string_lossy(), args).encode_utf16().chain([0]).collect();
+    let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut pi = PROCESS_INFORMATION::default();
+    // SAFETY : des chaines terminees par 0 qui vivent pendant l'appel ; les poignees rendues sont fermees
+    unsafe {
+        CreateProcessW(
+            PCWSTR(app.as_ptr()),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            false,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+            None,
+            PCWSTR::null(),
+            &si,
+            &mut pi,
+        )
+        .map_err(|e| format!("cannot start {} ({e})", exe.display()))?;
+        let _ = CloseHandle(pi.hThread);
+        let _ = CloseHandle(pi.hProcess);
+    }
+    Ok(pi.dwProcessId)
+}
+
+#[cfg(windows)]
+trait WideZ {
+    fn encode_wide_z(&self) -> Vec<u16>;
+}
+
+#[cfg(windows)]
+impl WideZ for std::ffi::OsStr {
+    fn encode_wide_z(&self) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        self.encode_wide().chain([0]).collect()
+    }
+}
+
+/// (pure) La ligne de commande Windows : chaque argument cite comme le lit CommandLineToArgvW (celui que Rust lit au
+/// demarrage), les guillemets et les barres obliques inverses qui les precedent echappes.
+pub fn command_line(exe: &str, args: &[String]) -> String {
+    fn quote(a: &str, out: &mut String) {
+        if !a.is_empty() && !a.contains([' ', '\t', '\n', '\u{b}', '"']) {
+            out.push_str(a);
+            return;
+        }
+        out.push('"');
+        let mut slashes = 0;
+        for c in a.chars() {
+            match c {
+                '\\' => slashes += 1,
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
+                    out.push('"');
+                    slashes = 0;
+                }
+                _ => {
+                    out.extend(std::iter::repeat_n('\\', slashes));
+                    out.push(c);
+                    slashes = 0;
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', slashes * 2));
+        out.push('"');
+    }
+    // le programme lui-meme : toujours entre guillemets, sans echappement (un chemin ne contient pas de guillemet)
+    let mut out = format!("\"{exe}\"");
+    for a in args {
+        out.push(' ');
+        quote(a, &mut out);
+    }
+    out
 }
 
 /// Nos entree et sorties standard ne passent plus aux processus que l'on lance (CreateProcess passe toutes les poignees
@@ -400,7 +487,11 @@ pub fn system_cmd() -> PathBuf {
 }
 
 /// Apres la sortie de ce processus (3 s) : efface ces fichiers, ces arbres (les donnees d'une fenetre), puis ces
-/// dossiers s'ils sont vides (cmd.exe, sans fenetre). Pour l'exe qui se desinstalle lui-meme.
+/// dossiers s'ils sont vides (cmd.exe, sans fenetre). Pour l'exe qui se desinstalle lui-meme. (29 nov., 0.4.19) Ce
+/// n'est plus que la desinstallation, et une mise a jour qui a echoue (l'exe telecharge) : sinon la mise a jour laisse
+/// ce menage a la copie installee (sweep_update_leftovers).
+/// Ici aucun processus ne survit, et MoveFileExW(MOVEFILE_DELAY_UNTIL_REBOOT) demande les droits d'administrateur
+/// (l'installation est par utilisateur) : cmd.exe reste.
 pub fn cleanup_after_exit(files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[PathBuf]) {
     if files.is_empty() && empty_dirs.is_empty() && trees.is_empty() {
         return;
@@ -431,6 +522,53 @@ pub fn cleanup_after_exit(files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[Pa
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn();
     }
+}
+
+/// (29 nov., 0.4.18, pure) Les restes d'une mise a jour que la copie installee (`running`, lancee avec `--replace`)
+/// peut effacer : dans `updates\`, les exe telecharges `uppwind-companion-<x.y.z>.exe` d'une version qui n'est pas plus
+/// recente que `version` (jamais un plus recent : une verification automatique a pu le poser entre-temps), et dans le
+/// dossier de l'application les copies mises de cote (`install::asides`). Jamais `running` lui-meme, rien d'autre.
+pub fn update_leftovers(app_dir: &Path, running: &Path, version: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(crate::update::updates_dir(app_dir)) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(ver) = name.strip_prefix("uppwind-companion-").and_then(|n| n.strip_suffix(".exe")) else { continue };
+            if crate::update::parse_version(ver).is_some() && !crate::update::is_newer(ver, version) && e.path().is_file() {
+                v.push(e.path());
+            }
+        }
+    }
+    v.extend(install::asides(app_dir));
+    v.retain(|p| !firstrun::same_file(p, running));
+    v.sort();
+    v
+}
+
+/// (29 nov., 0.4.18) La copie installee lancee avec `--replace` (fin d'une installation ou d'une mise a jour) efface
+/// elle-meme les restes de `update_leftovers`, sur un fil a elle : l'exe telecharge qui l'a lancee, et la copie d'avant
+/// qu'elle arrete, sont encore tenus quelques secondes, d'ou les essais repetes (`tries` fois, toutes les `every`).
+/// Remplace le « cmd /c ping & del » que l'exe telecharge lancait avant de sortir.
+pub fn sweep_update_leftovers(app_dir: &Path, running: &Path, version: &str, tries: u32, every: Duration) -> usize {
+    let mut left = update_leftovers(app_dir, running, version);
+    let mut n = 0;
+    for i in 0..tries {
+        left.retain(|p| {
+            if !p.exists() || std::fs::remove_file(p).is_ok() {
+                n += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if left.is_empty() {
+            break;
+        }
+        if i + 1 < tries {
+            std::thread::sleep(every);
+        }
+    }
+    n
 }
 
 /// La fenetre d'installation (Windows), sinon l'installation dans la console (macOS).
@@ -568,17 +706,14 @@ fn self_update(show: bool) -> i32 {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    // l'exe telecharge (dans updates\) n'est plus utile : efface apres la sortie, s'il n'est pas la copie installee
-    let mut gone: Vec<PathBuf> = Vec::new();
-    if !firstrun::same_file(&exe, &p.dirs.exe()) && exe.starts_with(&updates) {
-        gone.push(exe.clone());
+    // (29 nov., 0.4.18) l'exe telecharge (dans updates\) et la copie d'avant mise de cote (12 nov. : 6,6 Mo restaient)
+    // ne sont plus effaces d'ici par un cmd.exe lance avant de sortir : la copie installee, lancee avec --replace, les
+    // efface elle-meme une fois ce processus sorti (sweep_update_leftovers, tray/mod.rs). Si elle n'a pas demarre (la
+    // copie d'avant est remise, sans --replace), personne d'autre ne le ferait : l'exe telecharge, plus recent que
+    // celle-ci, resterait jusqu'a une version encore plus recente. Dans ce cas seulement, l'effacement apres la sortie.
+    if !new_running && !firstrun::same_file(&exe, &p.dirs.exe()) && exe.starts_with(&updates) {
+        cleanup_after_exit(std::slice::from_ref(&exe), &[], &[]);
     }
-    // (12 nov.) et la copie d'avant, mise de cote parce qu'elle tournait encore pendant l'echange : elle est arretee
-    // (essai du 12 nov. : 6,6 Mo restaient jusqu'a la mise a jour suivante)
-    if new_running {
-        gone.extend(install::asides(&p.dirs.app_dir()));
-    }
-    cleanup_after_exit(&gone, &[], &[]);
     if o.ok {
         0
     } else {
@@ -837,6 +972,12 @@ mod tests {
 
 #[cfg(test)]
 mod self_update_tests {
+    #[test]
+    fn the_command_line_quotes_like_command_line_to_argv() {
+        let l = super::command_line(r"C:\Users\A B\AppData\Local\Uppwind Link\uppwind-companion.exe", &["--background".into(), "--replace".into(), "--sandbox".into(), r"C:\a dir\".into(), "say \"hi\"".into(), String::new()]);
+        assert_eq!(l, r#""C:\Users\A B\AppData\Local\Uppwind Link\uppwind-companion.exe" --background --replace --sandbox "C:\a dir\\" "say \"hi\"" """#);
+    }
+
     use super::*;
 
     #[test]
@@ -880,5 +1021,37 @@ mod self_update_tests {
         std::fs::write(&f, "not json").unwrap();
         assert!(wait_listening(&f, 42, Duration::ZERO).is_none());
         let _ = std::fs::remove_file(&f);
+    }
+
+    /// (29 nov., 0.4.18) La copie lancee avec --replace n'efface que les exe telecharges pas plus recents qu'elle et les
+    /// copies mises de cote : jamais elle-meme, jamais un exe plus recent, ni la copie de sauvegarde, ni autre chose.
+    #[test]
+    fn the_replace_copy_removes_only_the_leftovers_of_an_update() {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let app = std::env::temp_dir().join(format!("uwc-sweep-{}-{t}", std::process::id()));
+        let up = crate::update::updates_dir(&app);
+        std::fs::create_dir_all(&up).unwrap();
+        let me = app.join("uppwind-companion.exe");
+        let keep = ["uppwind-companion-0.4.19.exe", "uppwind-companion-previous.exe", "last-update.json", "uppwind-companion-junk.exe"];
+        let gone = ["uppwind-companion-0.4.18.exe", "uppwind-companion-0.4.17.exe"];
+        for n in keep.iter().chain(gone.iter()) {
+            std::fs::write(up.join(n), b"x").unwrap();
+        }
+        std::fs::write(&me, b"x").unwrap();
+        std::fs::write(app.join("uppwind-companion.old-1-1.exe"), b"x").unwrap();
+        std::fs::write(app.join("companion.log"), b"x").unwrap();
+        let l = update_leftovers(&app, &me, "0.4.18");
+        assert_eq!(l.len(), 3, "{l:?}");
+        assert_eq!(sweep_update_leftovers(&app, &me, "0.4.18", 2, Duration::ZERO), 3);
+        for n in keep {
+            assert!(up.join(n).exists(), "{n} kept");
+        }
+        for n in gone {
+            assert!(!up.join(n).exists(), "{n} removed");
+        }
+        assert!(me.exists() && app.join("companion.log").exists() && !app.join("uppwind-companion.old-1-1.exe").exists());
+        // l'exe qui tourne, s'il est dans updates\ (un --replace lance depuis la), n'est jamais dans la liste
+        assert!(update_leftovers(&app, &up.join("uppwind-companion-0.4.19.exe"), "0.4.19").iter().all(|p| !p.ends_with("uppwind-companion-0.4.19.exe")));
+        let _ = std::fs::remove_dir_all(&app);
     }
 }
