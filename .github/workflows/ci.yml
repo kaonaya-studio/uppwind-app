@@ -73,6 +73,23 @@ jobs:
           & ./companion/target/release/uppwind-companion.exe --install-plugins --remove --plugins-dir $vst3
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (Test-Path (Join-Path $vst3 'Uppwind Link.vst3')) { throw "the plugins were not removed" }
+      # (29 Nov 2026, 0.4.18) the native windows (no WebView2): each one opens, draws itself and closes after 3 s
+      # (--smoke-test installs and removes nothing); a picture of each for a look, as a workflow artifact
+      - name: The setup, status and uninstall windows draw themselves
+        run: |
+          $shots = Join-Path $env:RUNNER_TEMP 'window-shots'
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          foreach ($w in 'wizard', 'status', 'uninstall') {
+            & ./companion/target/release/uppwind-companion.exe --smoke-test $w --shot (Join-Path $shots "$w.jpg")
+            if ($LASTEXITCODE -ne 0) { throw "the $w window did not draw itself" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window-shots
+          path: ${{ runner.temp }}/window-shots
+          if-no-files-found: warn
+          retention-days: 7
       - name: Python tests
         run: |
           python --version

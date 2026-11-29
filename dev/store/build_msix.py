@@ -1,7 +1,7 @@
 """Uppwind Link : le paquet MSIX du Microsoft Store (29 nov. 2026).
 
   python tools/uppwind-link/dev/store/build_msix.py --exe <uppwind-companion.exe compile avec --features store>
-         [--version 0.4.17] [--name Kaonaya.UppwindLink] [--out E:/tmp/store] [--layout-only]
+         [--version 0.4.18] [--name Kaonaya.UppwindLink] [--out E:/tmp/store] [--layout-only]
 
 Fait : un dossier de disposition (layout/) avec l'exe, les logos (tires de companion/assets/uppwind-link.ico, 128 px au
 plus : une marque vectorielle les rendrait plus nets) et AppxManifest.xml rempli depuis AppxManifest.template.xml ; puis

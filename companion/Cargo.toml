@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Uppwind
 [package]
 name = "uppwind-companion"
-version = "0.4.17"
+version = "0.4.18"
 edition = "2021"
 description = "Uppwind Link companion: shows the windows of the plugins hosted in Ableton Live inside Uppwind Studio, plays them, and brings the DAW's sound back."
 license = "GPL-3.0-or-later"
@@ -70,6 +70,10 @@ features = [
     # (11 nov.) la presence Discord (discord.rs) : PeekNamedPipe, lire le tube de Discord sans bloquer
     "Win32_System_Pipes",
     "Win32_System_Threading",
+    # (29 nov., 0.4.18) les fenetres natives (src/ui/native) : la barre de defilement, les boutons dessines ; l'heure
+    # locale (« last connected … »)
+    "Win32_System_Time",
+    "Win32_UI_Controls",
     # (20 nov., relecture de securite) les processus des plugins heberges meurent avec le compagnon (host.rs)
     "Win32_System_JobObjects",
     "Win32_System_WinRT",
@@ -86,12 +90,13 @@ features = [
 version = "0.62"
 
 # (24 oct.) la fenetre d'installation, la fenetre d'etat et l'icone de la zone de notification (src/wizard, src/ui,
-# src/tray) : WebView2 (wry), la fenetre et sa boucle (tao), l'icone et son menu (tray-icon, muda). MIT OR Apache-2.0
-# (tao : Apache-2.0), compatibles GPL-3.0. Aucune page distante : les pages sont des chaines de l'exe. Et de `windows` :
-# le presse-papiers (le bouton Copy du code d'appairage).
-# (26 oct.) macOS : les memes crates (wry sur WKWebView, tao sur AppKit) ; src/ui se construit sur Mac, l'icone
-# (src/tray) pas encore (voir README, « macOS »).
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies.wry]
+# src/tray) : la fenetre et sa boucle (tao), l'icone et son menu (tray-icon, muda). MIT OR Apache-2.0 (tao :
+# Apache-2.0), compatibles GPL-3.0. Et de `windows` : le presse-papiers (le bouton Copy du code d'appairage).
+# (29 nov., 0.4.18) Sous Windows, les fenetres sont des controles Windows natifs (src/ui/native) : plus de WebView2,
+# donc plus de wry ni de son chargeur WebView2LoaderStatic.lib (Microsoft) dans l'exe Windows.
+# (26 oct.) macOS : wry sur WKWebView, tao sur AppKit ; src/ui se construit sur Mac, l'icone (src/tray) pas encore
+# (voir README, « macOS »). Aucune page distante : les pages sont des chaines de l'exe.
+[target.'cfg(target_os = "macos")'.dependencies.wry]
 version = "0.57"
 default-features = false
 # (sous Windows, « os-webview » ne tire rien de plus : ses dependances sont celles de Linux ; il donne webview_version)

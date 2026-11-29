@@ -4,8 +4,13 @@
 //! (%LOCALAPPDATA%\Programs\Common\VST3, plugin_install::user_vst3), que FL Studio ne parcourt pas de lui-meme. On
 //! l'ajoute a ses chemins de recherche, comme le ferait Options › Manage plugins › « + » :
 //!
-//!   HKCU\Software\Image-Line\Shared\Plugin search paths\List\<n>   custom 1 · path « <dossier>\ » · plugclass 0 ·
-//!                                                                  selected 1        (n : le suivant libre)
+//!   HKCU\Software\Image-Line\Shared\Plugin search paths\List\<n>   custom 1 · path « <dossier>\ » · plugclass 7 ·
+//!                                                                  selected 1        (n : Count)
+//!   …\List                                                         Count n+1
+//! (29 nov., essai dans FL Studio 2026) FL ne lit que les entrees 0 a Count-1 : une entree sans Count augmente est
+//! ignoree. Le retrait decale les suivantes d'un cran et baisse Count (des entrees contigues, comme FL les ecrit).
+//! plugclass 7 : un dossier VST3 (celui de Common Files l'a ; 0, « VST », ne cherche que les DLL VST2 : l'essai du 29 nov.
+//! avec 0 ne trouvait pas les plugins, avec 7 FL les a enregistres depuis ce dossier).
 //!
 //! Regles (celles de fl_settings) : FL ferme seulement (il reecrit ses reglages en quittant) ; rien si le dossier y est
 //! deja (casse et « \ » final ignores) ; chaque valeur relue ; une ecriture qui echoue retire la cle creee. Le retrait
@@ -22,11 +27,20 @@ fn canon(p: &str) -> String {
     p.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_ascii_lowercase()
 }
 
-/// L'entree (le nom de sa sous-cle) qui nomme deja `folder`, s'il y en a une.
+/// L'entree (le nom de sa sous-cle) qui nomme deja `folder`, s'il y en a une (meme au-dela de Count).
 pub fn find(reg: &dyn Registry, folder: &Path) -> Option<String> {
     let want = canon(&folder.display().to_string());
     reg.subkeys(LIST).into_iter().find(|k| reg.str(&format!(r"{LIST}\{k}"), "path").is_some_and(|p| canon(&p) == want))
 }
+
+/// Le nombre d'entrees que FL lit : List\Count, sinon les sous-cles numerotees.
+fn count(reg: &dyn Registry) -> u32 {
+    reg.num(LIST, "Count").and_then(|n| u32::try_from(n).ok()).unwrap_or_else(|| reg.subkeys(LIST).iter().filter(|k| k.parse::<u32>().is_ok()).count() as u32)
+}
+
+const NAMES: [&str; 4] = ["custom", "path", "plugclass", "selected"];
+/// Le type d'un chemin de FL : 7, un dossier VST3.
+const PLUGCLASS_VST3: i64 = 7;
 
 fn fl_open(processes: &[String]) -> Option<String> {
     fl_process(processes).map(|p| format!("FL Studio is open ({p}): close it, then install the plugins again, so that it finds them"))
@@ -34,19 +48,34 @@ fn fl_open(processes: &[String]) -> Option<String> {
 
 /// Ajoute `folder` aux chemins de FL Studio. → Some(ligne) si ecrit, None s'il y etait deja.
 pub fn ensure(reg: &dyn Registry, folder: &Path, processes: &[String]) -> Result<Option<String>, String> {
-    if find(reg, folder).is_some() {
+    let n = count(reg);
+    let deja = find(reg, folder).and_then(|k| k.parse::<u32>().ok());
+    if let Some(k) = deja.filter(|k| *k < n) {
+        let key = format!(r"{LIST}\{k}");
+        if reg.num(&key, "custom") == Some(1) && reg.num(&key, "plugclass") != Some(PLUGCLASS_VST3) {
+            if let Some(e) = fl_open(processes) {
+                return Err(e);
+            }
+            reg.set_value(&key, "plugclass", &RegValue::Num(PLUGCLASS_VST3))?;
+            return Ok(Some(format!("FL Studio: {} is now searched as a VST3 folder, then « Find installed plugins » there.", folder.display())));
+        }
         return Ok(None);
     }
     if let Some(e) = fl_open(processes) {
         return Err(e);
     }
-    let next = reg.subkeys(LIST).iter().filter_map(|k| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
-    let key = format!(r"{LIST}\{next}");
     let shown = folder.display().to_string();
+    // deja ecrite juste apres la derniere (sans Count) : seulement Count
+    if deja == Some(n) {
+        reg.set_value(LIST, "Count", &RegValue::Num(i64::from(n) + 1))?;
+        return Ok(Some(format!("FL Studio: {shown} added to its plugin folders (Options › Manage plugins), then « Find installed plugins » there.")));
+    }
+    let next = n;
+    let key = format!(r"{LIST}\{next}");
     let values = [
         ("custom", RegValue::Num(1)),
         ("path", RegValue::Str(format!("{}\\", shown.trim_end_matches('\\')))),
-        ("plugclass", RegValue::Num(0)),
+        ("plugclass", RegValue::Num(PLUGCLASS_VST3)),
         ("selected", RegValue::Num(1)),
     ];
     for (name, v) in &values {
@@ -58,6 +87,13 @@ pub fn ensure(reg: &dyn Registry, folder: &Path, processes: &[String]) -> Result
             let _ = reg.delete_key(&key);
             return Err(format!("could not add {shown} to FL Studio's plugin folders ({key}\\{name})"));
         }
+    }
+    if reg.set_value(LIST, "Count", &RegValue::Num(i64::from(next) + 1)).is_err() || reg.num(LIST, "Count") != Some(i64::from(next) + 1) {
+        for (n, _) in &values {
+            let _ = reg.delete_value(&key, n);
+        }
+        let _ = reg.delete_key(&key);
+        return Err(format!("could not add {shown} to FL Studio's plugin folders ({LIST}\\Count)"));
     }
     Ok(Some(format!("FL Studio: {shown} added to its plugin folders (Options › Manage plugins), then « Find installed plugins » there.")))
 }
@@ -72,10 +108,31 @@ pub fn remove(reg: &dyn Registry, folder: &Path, processes: &[String]) -> Result
     if let Some(e) = fl_open(processes) {
         return Err(e.replace("install the plugins again", "remove the plugins again"));
     }
-    for n in ["custom", "path", "plugclass", "selected"] {
-        reg.delete_value(&key, n)?;
+    let n = count(reg);
+    let idx = k.parse::<u32>().unwrap_or(u32::MAX);
+    if idx < n {
+        // les suivantes descendent d'un cran (FL lit 0..Count-1, sans trou), puis la derniere s'en va
+        for j in idx + 1..n {
+            let (from, to) = (format!(r"{LIST}\{j}"), format!(r"{LIST}\{}", j - 1));
+            for name in NAMES {
+                match reg.value(&from, name) {
+                    Some(v) => reg.set_value(&to, name, &v)?,
+                    None => reg.delete_value(&to, name)?,
+                }
+            }
+        }
+        let last = format!(r"{LIST}\{}", n - 1);
+        for name in NAMES {
+            reg.delete_value(&last, name)?;
+        }
+        reg.delete_key(&last)?;
+        reg.set_value(LIST, "Count", &RegValue::Num(i64::from(n) - 1))?;
+    } else {
+        for name in NAMES {
+            reg.delete_value(&key, name)?;
+        }
+        reg.delete_key(&key)?;
     }
-    reg.delete_key(&key)?;
     Ok(Some(format!("FL Studio: {} removed from its plugin folders.", folder.display())))
 }
 
@@ -94,6 +151,7 @@ mod tests {
             r.set(&k, "plugclass", RegValue::Num(0));
             r.set(&k, "selected", RegValue::Num(1));
         }
+        r.set(LIST, "Count", RegValue::Num(3));
         r
     }
 
@@ -105,10 +163,41 @@ mod tests {
         assert!(l.contains("added"), "{l}");
         assert_eq!(r.str(&format!(r"{LIST}\3"), "path").as_deref(), Some(r"C:\Users\x\AppData\Local\Programs\Common\VST3\"));
         assert_eq!(r.num(&format!(r"{LIST}\3"), "custom"), Some(1));
+        assert_eq!(r.num(LIST, "Count"), Some(4), "FL reads 0..Count-1: Count goes up");
+        assert_eq!(r.num(&format!(r"{LIST}\3"), "plugclass"), Some(7), "a VST3 folder");
         assert_eq!(ensure(&r, &PathBuf::from(r"c:\users\x\appdata\local\programs\common\vst3\"), &[]).unwrap(), None, "already there: nothing");
         assert!(remove(&r, &dir, &[]).unwrap().is_some());
         assert!(find(&r, &dir).is_none());
         assert_eq!(r.subkeys(LIST).len(), 3, "FL's own entries stay");
+        assert_eq!(r.num(LIST, "Count"), Some(3));
+    }
+
+    #[test]
+    fn an_entry_after_count_gets_counted_and_a_removal_in_the_middle_closes_the_gap() {
+        let r = fl_like();
+        let dir = PathBuf::from(r"C:\Users\x\AppData\Local\Programs\Common\VST3");
+        // l'essai d'avant ce correctif : l'entree ecrite, Count pas augmente
+        r.set_value(&format!(r"{LIST}\3"), "custom", &RegValue::Num(1)).unwrap();
+        r.set_value(&format!(r"{LIST}\3"), "path", &RegValue::Str(r"C:\Users\x\AppData\Local\Programs\Common\VST3\".into())).unwrap();
+        assert!(ensure(&r, &dir, &[]).unwrap().is_some());
+        assert_eq!(r.num(LIST, "Count"), Some(4));
+        assert_eq!(r.subkeys(LIST).len(), 4, "no second entry");
+        // ecrite en « VST » (plugclass 0, avant ce correctif) : devient un dossier VST3, sans seconde entree
+        r.set_value(&format!(r"{LIST}\3"), "plugclass", &RegValue::Num(0)).unwrap();
+        assert!(ensure(&r, &dir, &[]).unwrap().is_some());
+        assert_eq!(r.num(&format!(r"{LIST}\3"), "plugclass"), Some(7));
+        assert_eq!(ensure(&r, &dir, &[]).unwrap(), None);
+        // FL en ajoute une apres la notre ; on retire la notre : la sienne descend, Count baisse
+        let k = format!(r"{LIST}\4");
+        r.set_value(&k, "custom", &RegValue::Num(1)).unwrap();
+        r.set_value(&k, "path", &RegValue::Str(r"D:\Plugins\".into())).unwrap();
+        r.set_value(&k, "plugclass", &RegValue::Num(0)).unwrap();
+        r.set_value(&k, "selected", &RegValue::Num(1)).unwrap();
+        r.set_value(LIST, "Count", &RegValue::Num(5)).unwrap();
+        assert!(remove(&r, &dir, &[]).unwrap().is_some());
+        assert_eq!(r.num(LIST, "Count"), Some(4));
+        assert_eq!(r.str(&format!(r"{LIST}\3"), "path").as_deref(), Some(r"D:\Plugins\"));
+        assert!(!r.key_exists(&format!(r"{LIST}\4")));
     }
 
     #[test]

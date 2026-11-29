@@ -222,8 +222,6 @@ mod win {
         let mut tip_tick: Option<Instant> = (port > 0).then(|| Instant::now() + TIP_EVERY);
         // (11 nov., update.rs) la case « Update automatically » : relue a chaque heure ; rien ne part si elle est off
         let mut update_tick: Option<Instant> = (port > 0).then(|| Instant::now() + crate::update::AUTO_FIRST);
-        let data_dir = crate::install::Dirs::from_env().map(|d| crate::wizard::flow::webview_dir(&d)).unwrap_or_else(|_| crate::ui::setup_data_dir());
-        let webview_ok = crate::ui::webview2_version().is_some();
         let mut win: Option<(UiWindow, StatusPage)> = None;
         let mut code = 0;
         let mut next_tick: Option<Instant> = None;
@@ -315,6 +313,18 @@ mod win {
                         }
                     }
                 }
+                // (29 nov., 0.4.18) un clic dans la fenetre native (ou Echap) : elle le traduit en commandes, qui
+                // reviennent ici comme UserEvent::Ipc
+                Event::UserEvent(UserEvent::Act(a)) => {
+                    if let Some((w, _)) = win.as_ref() {
+                        w.act(a);
+                    }
+                }
+                Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                    if let Some((w, _)) = win.as_ref() {
+                        w.relayout();
+                    }
+                }
                 Event::UserEvent(UserEvent::Progress(_)) => {}
                 Event::UserEvent(UserEvent::Done(d)) => {
                     if let crate::ui::pages::Done::Status(Ok(m)) = &d {
@@ -359,7 +369,7 @@ mod win {
                     }
                 }
                 Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                    // la fenetre se ferme (sa memoire WebView2 avec) ; l'icone reste
+                    // la fenetre se ferme ; l'icone reste
                     if smoke {
                         *cf = ControlFlow::Exit;
                         return;
@@ -371,14 +381,13 @@ mod win {
             if show {
                 match win.as_ref() {
                     Some((w, _)) => w.focus(),
-                    None if webview_ok => {
+                    None => {
                         let page = StatusPage::new();
-                        match UiWindow::open(target, &page, &proxy, &data_dir) {
+                        match UiWindow::open(target, &page, &proxy) {
                             Ok(w) => win = Some((w, page)),
                             Err(e) => crate::log(&format!("ui: {e}")),
                         }
                     }
-                    None => crate::ui::message_box("Uppwind Link", &format!("Uppwind Link is running.\n\nIts window needs Microsoft Edge WebView2 Runtime (free, from Microsoft):\n{}", crate::wizard::WEBVIEW2_URL)),
                 }
                 if win.is_some() && next_tick.is_none() {
                     next_tick = Some(Instant::now() + Duration::from_secs(3));
@@ -420,6 +429,18 @@ mod win {
     pub fn run(mode: AppMode, guard: single::Guard, sh: Arc<crate::Shared>) -> i32 {
         let port = sh.port;
         let _ = SERVER.set(sh);
+        // (29 nov., 0.4.18) les donnees WebView2 de la fenetre d'etat d'avant (0.4.17 et plus tot) : plus rien ne s'en
+        // sert ; effacees en passant (la desinstallation les efface aussi)
+        if let Ok(d) = crate::install::Dirs::from_env() {
+            let old = crate::wizard::flow::webview_dir(&d);
+            if old.is_dir() {
+                std::thread::spawn(move || {
+                    if std::fs::remove_dir_all(&old).is_ok() {
+                        crate::log("ui: removed the WebView2 data of an earlier version");
+                    }
+                });
+            }
+        }
         let c = run_loop(mode, Some(&guard), port, false);
         drop(guard);
         c

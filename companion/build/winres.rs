@@ -15,11 +15,14 @@ const RT_MANIFEST: u16 = 24;
 
 /// (F11) Le manifeste : asInvoker (jamais d'invite d'administrateur deduite du nom de l'exe ; l'elevation reste
 /// explicite, plugin_install/elevate.rs), PerMonitorV2 (ce que main.rs demande deja au demarrage) et Windows 10/11.
+/// (29 nov., 0.4.18) Et les Common Controls 6 : les boutons et les cases des fenetres natives (src/ui/native) avec
+/// l'allure de Windows 10/11, pas celle de Windows 95.
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
   </trustInfo>
+  <dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application>
   </compatibility>
