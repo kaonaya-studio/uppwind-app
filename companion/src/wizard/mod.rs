@@ -487,8 +487,9 @@ pub fn system_cmd() -> PathBuf {
 }
 
 /// Apres la sortie de ce processus (3 s) : efface ces fichiers, ces arbres (les donnees d'une fenetre), puis ces
-/// dossiers s'ils sont vides (cmd.exe, sans fenetre). Pour l'exe qui se desinstalle lui-meme. (29 nov., 0.4.18) Ce
-/// n'est plus que la desinstallation : la mise a jour laisse ce menage a la copie installee (sweep_update_leftovers).
+/// dossiers s'ils sont vides (cmd.exe, sans fenetre). Pour l'exe qui se desinstalle lui-meme. (29 nov., 0.4.19) Ce
+/// n'est plus que la desinstallation, et une mise a jour qui a echoue (l'exe telecharge) : sinon la mise a jour laisse
+/// ce menage a la copie installee (sweep_update_leftovers).
 /// Ici aucun processus ne survit, et MoveFileExW(MOVEFILE_DELAY_UNTIL_REBOOT) demande les droits d'administrateur
 /// (l'installation est par utilisateur) : cmd.exe reste.
 pub fn cleanup_after_exit(files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[PathBuf]) {
@@ -707,8 +708,12 @@ fn self_update(show: bool) -> i32 {
     }
     // (29 nov., 0.4.18) l'exe telecharge (dans updates\) et la copie d'avant mise de cote (12 nov. : 6,6 Mo restaient)
     // ne sont plus effaces d'ici par un cmd.exe lance avant de sortir : la copie installee, lancee avec --replace, les
-    // efface elle-meme une fois ce processus sorti (sweep_update_leftovers, tray/mod.rs). Si elle n'a pas demarre, ils
-    // restent jusqu'a la prochaine mise a jour reussie, qui les efface aussi.
+    // efface elle-meme une fois ce processus sorti (sweep_update_leftovers, tray/mod.rs). Si elle n'a pas demarre (la
+    // copie d'avant est remise, sans --replace), personne d'autre ne le ferait : l'exe telecharge, plus recent que
+    // celle-ci, resterait jusqu'a une version encore plus recente. Dans ce cas seulement, l'effacement apres la sortie.
+    if !new_running && !firstrun::same_file(&exe, &p.dirs.exe()) && exe.starts_with(&updates) {
+        cleanup_after_exit(std::slice::from_ref(&exe), &[], &[]);
+    }
     if o.ok {
         0
     } else {
