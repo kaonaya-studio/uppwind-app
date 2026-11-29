@@ -27,6 +27,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// (29 nov.) Le nom (sans .exe) sous lequel la StartupTask du paquet du Store lance le compagnon (dev/store/).
+pub const STORE_STARTUP_EXE: &str = "uppwind-link-startup";
 /// La page du studio : l'origine que cet exe accepte par defaut (security.rs, UPPWIND_STUDIO_ORIGIN a la compilation),
 /// pas une adresse ecrite une seconde fois ici (une copie pour un autre studio ouvre le sien).
 pub fn studio_url() -> &'static str {
@@ -153,6 +155,11 @@ pub fn early(raw: &[String]) -> Early {
         return Early::Exit(crate::update::update_keys_console());
     }
     if has(crate::update::SELF_UPDATE_FLAG) {
+        // (29 nov.) la version du Store ne se remplace jamais elle-meme : le Store met a jour
+        if crate::STORE {
+            eprintln!("{}", crate::STORE_UPDATES);
+            return Early::Exit(2);
+        }
         return Early::Exit(self_update(has("--show")));
     }
     if has("--wizard") {
@@ -163,6 +170,18 @@ pub fn early(raw: &[String]) -> Early {
     }
     if has("--app") {
         return Early::App(crate::tray::AppMode { window: true, replace: has("--replace") });
+    }
+    if rest.is_empty() && crate::STORE {
+        // (29 nov.) la version du Microsoft Store, lancee depuis le menu Demarrer : la fenetre d'installation la premiere
+        // fois (les DAW, les plugins ; flow::install_store), l'appli ensuite. Jamais de copie ailleurs.
+        let fait = crate::state_file::read(&state_file()).is_some_and(|v| v[flow::STORE_SETUP_KEY].is_string());
+        // la StartupTask du paquet lance ce meme programme sous le nom STORE_STARTUP_EXE (elle ne passe pas d'argument) :
+        // l'icone seule, sans fenetre
+        let au_demarrage = std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().eq_ignore_ascii_case(STORE_STARTUP_EXE))).unwrap_or(false);
+        if au_demarrage {
+            return Early::App(crate::tray::AppMode { window: false, replace: false });
+        }
+        return if fait { Early::App(crate::tray::AppMode { window: true, replace: false }) } else { Early::Exit(run_wizard(None)) };
     }
     if rest.is_empty() {
         // sans option (ou seulement --sandbox, pour essayer le premier lancement depuis un terminal)

@@ -2011,6 +2011,8 @@ pub fn run(stream: TcpStream, sh: Arc<Shared>, mut ticket: crate::evict::Ticket)
                 c.surface_gen = sh.mcu.surface_generation();
                 let mut hello = json!({
                     "type": "hello", "version": PROTOCOL_VERSION, "companion": env!("CARGO_PKG_VERSION"),
+                    // (29 nov.) d'ou vient ce compagnon : « store » (Microsoft Store, mis a jour par le Store) ou « github »
+                    "channel": crate::CHANNEL,
                     "capture": if sh.demo { "demo" } else { sh.capture.as_deref().unwrap_or("wgc") },
                     "input": true, "modes": ["direct", "focus"], "tiles": true,
                     "liveChannel": sh.demo || live::available(), "demo": sh.demo,

@@ -94,6 +94,13 @@ const PLUGINS_EXCEPTION_TEXT: &str = include_str!("../../LICENSE-EXCEPTION-PLUGI
 /// (19 nov.) la permission de l'hote VST3 (host.rs, plugin/host) : le compagnon peut charger tout plugin VST 3
 const HOST_EXCEPTION_TEXT: &str = include_str!("../../LICENSE-EXCEPTION-HOST.txt");
 
+/// (29 nov.) La compilation du Microsoft Store (`--features store`) : voir Cargo.toml.
+pub const STORE: bool = cfg!(feature = "store");
+/// D'ou vient ce compagnon, dit au studio dans le hello : « store » ou « github ».
+pub const CHANNEL: &str = if STORE { "store" } else { "github" };
+/// La phrase des mises a jour dans la version du Store.
+pub const STORE_UPDATES: &str = "Updates come from the Microsoft Store.";
+
 pub const DEFAULT_PORT: u16 = 47410;
 pub const PORT_TRIES: u16 = 10;
 pub const STATE_NAME: &str = ".uppwind-companion.json";
@@ -690,6 +697,13 @@ fn bind(port: Option<u16>) -> std::io::Result<TcpListener> {
 
 /// --install / --uninstall / --autostart (install.rs) → le code de sortie ; dit ce qui a ete fait, ligne par ligne.
 fn run_installer(a: &Args) -> i32 {
+    // (29 nov.) la version du Microsoft Store : le paquet installe et desinstalle (Parametres de Windows › Applications),
+    // Windows la lance au demarrage s'il le faut (la StartupTask du manifeste, Parametres › Applications › Demarrage).
+    // Les plugins se retirent par la fenetre du compagnon (Remove plugins), ou `--install-plugins --remove`.
+    if STORE {
+        eprintln!("This is the Microsoft Store version of Uppwind Link: Windows installs and removes it (Settings › Apps), and starts it with Windows from Settings › Apps › Startup. To remove its plugins first: uppwind-companion --install-plugins --remove");
+        return 2;
+    }
     let dirs = match install::Dirs::from_env() {
         Ok(d) => d,
         Err(e) => {

@@ -44,6 +44,8 @@ pub enum Job {
     Arm(bool),
     /// (9 nov., audit F2) un nouveau code d'appairage
     NewCode,
+    /// (29 nov.) retirer les plugins (la version du Store)
+    RemovePlugins,
     /// (11 nov.) permettre ou retirer la presence Discord
     Discord(bool),
     /// (11 nov., update.rs) lire la derniere version publiee
@@ -56,6 +58,8 @@ pub enum Job {
 
 #[derive(Debug)]
 pub enum Done {
+    /// (29 nov.) ce que le retrait des plugins a fait (des lignes), ou pourquoi il a echoue
+    PluginsRemoved(Result<Vec<String>, String>),
     Detected(Result<Model, String>),
     /// ce que l'installation a fait, et le code d'appairage du compagnon lance
     Installed(Outcome, Option<String>),
@@ -285,6 +289,7 @@ impl View for StatusPage {
             Request::Discord(on) => vec![Out::Run(Job::Discord(on))],
             Request::Arm(on) => vec![Out::Run(Job::Arm(on))],
             Request::NewCode => vec![Out::Run(Job::NewCode)],
+            Request::RemovePlugins => vec![Out::Run(Job::RemovePlugins)],
             _ => vec![],
         }
     }
@@ -311,6 +316,14 @@ impl View for StatusPage {
                     Ok(_) => vec![],
                     Err(e) => vec![error(&e)],
                 };
+                out.extend(self.refresh());
+                out
+            }
+            Done::PluginsRemoved(r) => {
+                let mut out = vec![match r {
+                    Ok(l) => Out::Send(json!({ "type": "plugins-removed", "lines": l })),
+                    Err(e) => error(&e),
+                }];
                 out.extend(self.refresh());
                 out
             }
@@ -484,6 +497,7 @@ pub fn run_job(job: Job, progress: &dyn Fn(&str)) -> Done {
         })),
         Job::Arm(on) => Done::Armed(crate::tray::arm(on, "the status window")),
         Job::NewCode => Done::NewCode(crate::tray::new_code()),
+        Job::RemovePlugins => Done::PluginsRemoved(crate::plugin_install::remove_for_store()),
         Job::Discord(on) => Done::Discord(crate::tray::set_presence(on)),
         Job::CheckUpdate => Done::UpdateChecked { auto: false, result: crate::update::check_now() },
         Job::Update { show } => Done::Updating(crate::tray::start_update(show, false)),

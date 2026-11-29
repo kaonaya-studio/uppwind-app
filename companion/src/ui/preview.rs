@@ -13,7 +13,8 @@ use std::path::Path;
 
 const UL: &str = r"%USERPROFILE%\Documents\Ableton\User Library";
 const FLHW: &str = r"%USERPROFILE%\Documents\Image-Line\FL Studio\Settings\Hardware";
-const VST3: &str = r"C:\Program Files\Common Files\VST3\Uppwind Link.vst3";
+// (29 nov.) la version du Store : le dossier VST3 de l'utilisateur, sans administrateur
+const VST3: &str = if crate::STORE { r"%USERPROFILE%\AppData\Local\Programs\Common\VST3\Uppwind Link.vst3" } else { r"C:\Program Files\Common Files\VST3\Uppwind Link.vst3" };
 const CODE: &str = "UWC-47410-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"; // a made-up code
 
 fn daws(fl_running: bool, live_running: bool) -> Vec<DawItem> {
@@ -56,6 +57,7 @@ fn model(ports_ok: bool, fl_running: bool, live_running: bool) -> Model {
         version: env!("CARGO_PKG_VERSION").into(),
         update_from: None,
         sandbox: None,
+        store: crate::STORE,
         simulate_daws: false,
         install_dir: r"%USERPROFILE%\AppData\Local\Uppwind Link".into(),
         daws: daws(fl_running, live_running),
@@ -73,7 +75,7 @@ fn model(ports_ok: bool, fl_running: bool, live_running: bool) -> Model {
             action: "install".into(),
             reason: "install them".into(),
             folder: VST3.into(),
-            admin: true,
+            admin: !crate::STORE,
             selectable: true,
             held: false,
             au: None,
@@ -107,7 +109,7 @@ fn outcome() -> Outcome {
         fl: "written".into(),
         fl_lines: vec!["FL Studio’s MIDI settings were written (4 values); a copy of the whole Devices key is in backups\\fl-registry-20261024-151200.reg. Uninstalling Uppwind Link puts them back.".into()],
         plugins: "installed".into(),
-        plugin_lines: vec![format!("Uppwind Link plugins (Uppwind Link Return, Uppwind Link Notes) installed in {VST3} (with administrator rights).")],
+        plugin_lines: vec![format!("Uppwind Link plugins (Uppwind Link Return, Uppwind Link Notes) installed in {VST3}{}.", if crate::STORE { "" } else { " (with administrator rights)" })],
         plugins_restart: false,
         backups: Some(r"%USERPROFILE%\AppData\Local\Uppwind Link\backups".into()),
         autostart: true,
@@ -123,7 +125,7 @@ fn outcome() -> Outcome {
             t("fl", "Start FL Studio", &["Its MIDI settings are ready: Input “Uppwind Link”, Controller type “Uppwind Link (user)”, port 77."]),
             t("plugins-scan", "Find the Uppwind Link plugins in your DAW", &[
                 "FL Studio: Options › Manage plugins › Find installed plugins (or restart FL Studio).",
-                "Ableton Live: Settings › Plug-Ins: Use VST3 Plug-In System Folders on, then Rescan.",
+                if crate::STORE { crate::plugin_install::LIVE_HINT } else { "Ableton Live: Settings › Plug-Ins: Use VST3 Plug-In System Folders on, then Rescan." },
                 "Then put Uppwind Link Return on the master: your DAW’s sound comes back with any audio driver, ASIO included.",
             ]),
             t("pair", "Pair the studio", &["Open the studio › Settings › Uppwind Link › Plugin windows: paste the code, then Pair."]),
@@ -173,21 +175,21 @@ fn status_model(trouble: bool) -> StatusModel {
         autostart: true,
         // (11 nov.) la presence Discord : off (la vue d'un premier lancement)
         discord: crate::tray::status::Discord::default(),
-        update: crate::update::View { supported: true, ..Default::default() },
+        update: crate::update::View { supported: !crate::STORE, store: crate::STORE, ..Default::default() },
     }
 }
 
 /// (11 nov., update.rs) Une version plus recente vient d'etre lue sur GitHub.
 fn status_update_found() -> StatusModel {
     let mut m = status_model(false);
-    m.update = crate::update::View { supported: true, latest: Some("0.4.0".into()), newer: true, checked_ago_s: Some(4), ..Default::default() };
+    m.update = crate::update::View { supported: !crate::STORE, store: crate::STORE, latest: Some("0.4.0".into()), newer: !crate::STORE, checked_ago_s: Some(4), ..Default::default() };
     m
 }
 
 /// (11 nov.) Le panneau Settings : a jour, la case automatique cochee, Discord permis.
 fn status_settings() -> StatusModel {
     let mut m = status_model(false);
-    m.update = crate::update::View { supported: true, auto: true, latest: Some(env!("CARGO_PKG_VERSION").into()), checked_ago_s: Some(7200), ..Default::default() };
+    m.update = crate::update::View { supported: !crate::STORE, store: crate::STORE, auto: !crate::STORE, latest: Some(env!("CARGO_PKG_VERSION").into()), checked_ago_s: Some(7200), ..Default::default() };
     m.discord = crate::tray::status::Discord { allowed: true, discord: "connected", shown: true };
     m
 }

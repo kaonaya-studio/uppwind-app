@@ -199,8 +199,42 @@ pub fn target_for(paths: &Paths, fake: bool, simulate: bool) -> Result<Target, S
         let vst3 = if cfg!(target_os = "macos") { mac_vst3(&paths.home) } else { paths.home.join("Program Files").join("Common Files").join("VST3") };
         return Ok(Target { vst3, name: BUNDLE_NAME, marker, system: false, simulate: false });
     }
+    // (29 nov.) la version du Microsoft Store : le dossier VST3 de l'utilisateur (norme VST3 : %LOCALAPPDATA%\Programs\
+    // Common\VST3), ecrit pour de vrai depuis le paquet MSIX (mesure : Windows ne virtualise pas %LOCALAPPDATA%\Programs)
+    // et sans administrateur (system: false, jamais d'elevation). FL Studio ne le parcourt pas de lui-meme : fl_paths
+    // l'ajoute a ses chemins ; Live : son « VST3 Plug-In Custom Folder » (LIVE_HINT).
+    if crate::STORE && cfg!(windows) {
+        return Ok(Target { vst3: user_vst3(&paths.local), name: BUNDLE_NAME, marker, system: false, simulate });
+    }
     Ok(Target { vst3: system_vst3(&paths.home)?, name: BUNDLE_NAME, marker, system: cfg!(windows), simulate })
 }
+
+/// (29 nov.) « Remove plugins » de la fenetre d'etat (la version du Store) : comme `--install-plugins --remove`, sans
+/// administrateur (le dossier de l'utilisateur), et son dossier retire des chemins de FL Studio (apply). → les lignes dites.
+pub fn remove_for_store() -> Result<Vec<String>, String> {
+    // (relecture) la version de GitHub retire ses plugins par sa desinstallation (Applications installees)
+    if !crate::STORE {
+        return Err("Uninstall Uppwind Link from Windows Settings › Apps: it removes its plugins too.".into());
+    }
+    let (paths, fake) = env_paths()?;
+    let t = target_for(&paths, fake, false)?;
+    let b = Bundle::embedded();
+    let mut r = inspect(&b, &t);
+    plan(&mut r, true, false);
+    let a = apply(&mut r, &b, &t, &|_| {});
+    if !a.errors.is_empty() {
+        return Err(a.errors.join(" "));
+    }
+    Ok(if a.done.is_empty() { vec!["The Uppwind Link plugins are not installed.".into()] } else { a.done })
+}
+
+/// (29 nov.) Le dossier VST3 de l'utilisateur sous Windows (la version du Store) : <LOCALAPPDATA>\Programs\Common\VST3.
+pub fn user_vst3(local: &Path) -> PathBuf {
+    local.join("Programs").join("Common").join("VST3")
+}
+
+/// (29 nov.) Ce que la version du Store dit pour Live (qui ne parcourt que C:\Program Files\Common Files\VST3).
+pub const LIVE_HINT: &str = "Ableton Live: open Settings › Plug-Ins, turn on « Use VST3 Plug-In Custom Folder », choose %LOCALAPPDATA%\\Programs\\Common\\VST3, then Rescan.";
 
 /// Les dossiers de cette machine, ou ceux de la fausse de UWC_SETUP_ROOT (true), sans lire le reste de la machine.
 pub fn env_paths() -> Result<(Paths, bool), String> {
@@ -531,7 +565,31 @@ impl Applied {
 /// Fait ce que `plan` a decide : dans ce processus si l'on peut ecrire la, sinon (Windows, le dossier du systeme) par
 /// la copie elevee. Puis relit le dossier et tient le releve a jour. `progress` : une ligne avant l'invite de Windows.
 pub fn apply(r: &mut Report, b: &Bundle, t: &Target, progress: &dyn Fn(&str)) -> Applied {
-    apply_with(r, b, t, progress, &elevate::run)
+    let action = r.action;
+    let mut a = apply_with(r, b, t, progress, &elevate::run);
+    // (29 nov.) la version du Store : le dossier VST3 de l'utilisateur dans les chemins de FL Studio (ajoute a
+    // l'installation, retire au retrait), et la marche a suivre pour Live
+    // (relecture) seulement le vrai dossier VST3 de l'utilisateur, jamais un dossier d'essai, jamais pendant les tests :
+    // le registre est le vrai
+    let user_dir = env_paths().ok().filter(|(_, fake)| !fake).is_some_and(|(p, _)| crate::setup::same_path(&t.vst3, &user_vst3(&p.local)));
+    if crate::STORE && cfg!(windows) && !cfg!(test) && user_dir && !t.system && !t.simulate && dir_override().is_none() && a.errors.is_empty() && !a.refused {
+        if let Ok(probe) = crate::setup::env::Probe::from_env() {
+            let r = match action {
+                Action::Install | Action::Update => crate::setup::fl_paths::ensure(probe.reg.as_ref(), &t.vst3, &probe.processes),
+                Action::Remove => crate::setup::fl_paths::remove(probe.reg.as_ref(), &t.vst3, &probe.processes),
+                _ => Ok(None),
+            };
+            match r {
+                Ok(Some(l)) => a.done.push(l),
+                Ok(None) => {}
+                Err(e) => a.errors.push(e),
+            }
+            if matches!(action, Action::Install | Action::Update) {
+                a.done.push(LIVE_HINT.into());
+            }
+        }
+    }
+    a
 }
 
 /// `apply`, avec la copie elevee donnee (les essais en donnent une fausse : jamais d'invite).

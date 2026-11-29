@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Uppwind Link, le paquet du Microsoft Store (29 nov. 2026 ; build_msix.py remplit {{NAME}}, {{PUBLISHER}}, {{VERSION}}).
+     Capacites restreintes : runFullTrust, et unvirtualizedResources pour le registre seulement (mesure : le chemin
+     ajoute a FL Studio serait virtualise) ; pas allowElevation. Le demarrage avec Windows : la StartupTask, eteinte par defaut (Parametres › Applications
+     › Demarrage) ; elle lance uppwind-link-startup.exe, le meme programme sous un autre nom, qui part en fond sans fenetre
+     (une StartupTask ne passe pas d'argument : wizard::early reconnait ce nom). -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  IgnorableNamespaces="uap desktop rescap desktop6">
+  <Identity Name="{{NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Uppwind Link</DisplayName>
+    <PublisherDisplayName>Kaonaya</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Connects FL Studio and Ableton Live to the Uppwind web studio.</Description>
+    <!-- (mesure du 29 nov.) les ecritures du registre de l'utilisateur faites par le processus sont virtualisees : le chemin des
+         plugins ajoute a FL Studio (HKCU\Software\Image-Line\Shared\Plugin search paths) resterait invisible a FL. Le systeme
+         de fichiers garde sa virtualisation (%LOCALAPPDATA%\Programs, ou vont les plugins, ne l'est pas). -->
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources><Resource Language="en-us"/></Resources>
+  <Applications>
+    <Application Id="UppwindLink" Executable="uppwind-companion.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Uppwind Link" Description="Connects your music software to the Uppwind studio"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/>
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="uppwind-link-startup.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="UppwindLinkStartup" Enabled="false" DisplayName="Uppwind Link"/>
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+    <rescap:Capability Name="unvirtualizedResources"/>
+  </Capabilities>
+</Package>
