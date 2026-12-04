@@ -148,23 +148,57 @@ fn cut(s: &str) -> String {
     s.chars().take(120).collect()
 }
 
-/// (24 nov., audit F3) Les refus d'une poignee de main dans le journal : 10 par minute au plus, puis leur nombre (une page
-/// web qui boucle sur new WebSocket remplissait le journal sans fin).
-fn log_refused(msg: &str) {
-    static W: std::sync::Mutex<(Option<Instant>, u32, u64)> = std::sync::Mutex::new((None, 0, 0));
-    let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
-    if w.0.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
-        if w.2 > 0 {
-            crate::log(&format!("({} more refused connections in the last minute, not written)", w.2));
+/// (24 nov., audit F3) Les refus dans le journal : 10 par minute au plus, puis leur nombre (une page web qui boucle sur
+/// new WebSocket remplissait le journal sans fin). (3 dec., audit P2-8 b) Un compteur par porte : celui du studio
+/// (`log_refused`) et celui des plugins (`log_plugin_refused`), pour que l'un n'etouffe pas l'autre.
+pub(crate) struct RefusedLog {
+    /// (debut de la minute, lignes ecrites, refus tus)
+    w: std::sync::Mutex<(Option<Instant>, u32, u64)>,
+    /// ce que compte la ligne de resume
+    what: &'static str,
+}
+
+impl RefusedLog {
+    pub(crate) const LINES_PER_MINUTE: u32 = 10;
+
+    const fn new(what: &'static str) -> Self {
+        RefusedLog { w: std::sync::Mutex::new((None, 0, 0)), what }
+    }
+
+    fn log(&self, msg: &str) {
+        self.log_at(msg, Instant::now(), &mut |l| crate::log(l));
+    }
+
+    /// `log`, a l'instant `now`, les lignes passees a `out` (les essais).
+    fn log_at(&self, msg: &str, now: Instant, out: &mut dyn FnMut(&str)) {
+        let mut w = self.w.lock().unwrap_or_else(|e| e.into_inner());
+        if w.0.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(60)) {
+            if w.2 > 0 {
+                out(&format!("({} more {} in the last minute, not written)", w.2, self.what));
+            }
+            *w = (Some(now), 0, 0);
         }
-        *w = (Some(Instant::now()), 0, 0);
+        if w.1 < Self::LINES_PER_MINUTE {
+            w.1 += 1;
+            out(msg);
+        } else {
+            w.2 += 1;
+        }
     }
-    if w.1 < 10 {
-        w.1 += 1;
-        crate::log(msg);
-    } else {
-        w.2 += 1;
-    }
+}
+
+static STUDIO_REFUSED: RefusedLog = RefusedLog::new("refused connections");
+static PLUGIN_REFUSED: RefusedLog = RefusedLog::new("refused plugin link connections");
+
+/// Un refus du port du studio, au journal (10 lignes par minute au plus).
+fn log_refused(msg: &str) {
+    STUDIO_REFUSED.log(msg);
+}
+
+/// (3 dec., audit P2-8 b) Un refus du port des plugins (plugin_link), au journal : 10 lignes par minute au plus, compte
+/// a part de celui du studio. N'importe quel compte de l'ordinateur peut s'y connecter.
+pub(crate) fn log_plugin_refused(msg: &str) {
+    PLUGIN_REFUSED.log(msg);
 }
 
 /// La fenetre suivie : son fil de capture et la cadence.
@@ -2192,6 +2226,29 @@ mod tests {
     use tungstenite::http::Request as HttpRequest;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// (audit P2-8 b) 100 refus de suite : 10 lignes, puis une ligne de resume a la minute suivante ; les deux portes
+    /// ont chacune leur compteur.
+    #[test]
+    fn refusals_write_at_most_ten_lines_a_minute_per_door() {
+        let studio = RefusedLog::new("refused connections");
+        let plugins = RefusedLog::new("refused plugin link connections");
+        let t0 = Instant::now();
+        let mut lines: Vec<String> = Vec::new();
+        for i in 0..100 {
+            studio.log_at(&format!("REFUSED {i}"), t0 + Duration::from_millis(i), &mut |l| lines.push(l.to_string()));
+        }
+        assert_eq!(lines.len(), 10, "{lines:?}");
+        // l'autre porte n'est pas etouffee par la premiere
+        let mut other: Vec<String> = Vec::new();
+        plugins.log_at("plugin link REFUSED x", t0, &mut |l| other.push(l.to_string()));
+        assert_eq!(other, ["plugin link REFUSED x"]);
+        // la minute d'apres : le resume, puis la ligne
+        studio.log_at("REFUSED again", t0 + Duration::from_secs(61), &mut |l| lines.push(l.to_string()));
+        assert_eq!(lines.len(), 12, "{lines:?}");
+        assert_eq!(lines[10], "(90 more refused connections in the last minute, not written)");
+        assert_eq!(lines[11], "REFUSED again");
+    }
 
     fn server() -> u16 {
         server_mode(true)
