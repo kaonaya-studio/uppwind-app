@@ -15,8 +15,13 @@ use std::time::{Duration, Instant};
 pub const STATE_NAME: &str = ".uppwind-link-dev.json";
 pub const ENV_FILE: &str = "UWLINK_DEV_FILE";
 
+/// Le fichier d'etat du script de Live (son port, son jeton). (3 dec., audit P2-4) `UWLINK_DEV_FILE` le remplace
+/// seulement dans les essais (`cfg!(test)` : ceux de session.rs la posent, en --release aussi) et dans une version de
+/// developpement (`uwl_vst3host::dev_build`, comme UWL_HOST_*) ; une version publiee lit toujours celui du dossier
+/// de la personne.
 pub fn state_file() -> PathBuf {
-    if let Ok(p) = std::env::var(ENV_FILE) {
+    let dev = if cfg!(test) { std::env::var_os(ENV_FILE) } else { uwl_vst3host::dev_env(ENV_FILE) };
+    if let Some(p) = dev {
         if !p.is_empty() {
             return PathBuf::from(p);
         }

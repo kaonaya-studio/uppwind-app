@@ -787,8 +787,10 @@ mod win {
                     return Err(format!("the DWM surface ({sw}×{sh}) is smaller than the window ({}×{})", reference.w, reference.h));
                 };
                 last = part;
-                // UWC_DWM_DUMP=DOSSIER (diagnostic) : la surface et l'image de PrintWindow comparees
-                if let Some(dir) = std::env::var_os("UWC_DWM_DUMP") {
+                // UWC_DWM_DUMP=DOSSIER (diagnostic) : la surface et l'image de PrintWindow comparees ; (3 dec., audit
+                // P2-4) lue seulement par une version de developpement, comme UWL_HOST_* : une version publiee n'ecrit
+                // jamais d'images de fenetres sur le disque, quoi que pose un autre programme dans l'environnement
+                if let Some(dir) = uwl_vst3host::dev_env("UWC_DWM_DUMP") {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let _ = std::fs::write(dir.join("dwm-surface.jpg"), crate::encode::jpeg(&full, 90).unwrap_or_default());
