@@ -70,21 +70,23 @@ pub(crate) fn out(v: Value) {
 }
 
 /// (3 dec., audit P2-8 c) Les dossiers d'ou un module peut etre charge (`only_from`, pose par le compagnon publie sous
-/// Windows : les dossiers VST 3 que son scan parcourt). Vide : aucune restriction (une version de developpement, les
-/// hotes d'essai).
-static MODULE_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Windows : les dossiers VST 3 que son scan parcourt). None : aucune restriction (une version de developpement, les
+/// hotes d'essai) ; une liste vide (aucun dossier trouve) : rien n'est charge.
+static MODULE_ROOTS: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 /// Le refus d'un module hors des dossiers VST 3 (Windows ; macOS : uppwind-link-host, mac::OUTSIDE).
 pub const OUTSIDE_WIN: &str = r"this plugin is not in the VST3 folders (Common Files\VST3, %LOCALAPPDATA%\Programs\Common\VST3)";
 
 /// (audit P2-8 c) N'accepter un module (et le bundle de nos plugins) que dans ces dossiers.
 pub fn only_from(roots: Vec<PathBuf>) {
-    *MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = roots;
+    *MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(roots);
 }
 
 fn module_allowed(p: &Path) -> bool {
-    let roots = MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
-    roots.is_empty() || inside_roots(p, &roots)
+    match &*MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) {
+        None => true,
+        Some(roots) => inside_roots(p, roots),
+    }
 }
 
 /// (pure, audit P2-8 c) `p` est-il dans un de ces dossiers ? Absolu, sans composant « . » ni « .. », strictement sous un

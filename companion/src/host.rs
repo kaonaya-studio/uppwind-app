@@ -315,19 +315,29 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
-/// Les dossiers VST 3 que le scan parcourt sous Windows : `%CommonProgramFiles%\VST3`, puis
+/// Les dossiers VST 3 que le scan parcourt sous Windows : `Common Files\VST3`, puis
 /// `%LOCALAPPDATA%\Programs\Common\VST3`. (3 dec., audit P2-8 c) Aussi les seuls d'ou un enfant (--plug-scan,
-/// --plug-host) charge un module, dans une version publiee (main.rs, uwl_vst3host::child::only_from).
+/// --plug-host) charge un module, dans une version publiee (main.rs, uwl_vst3host::child::only_from) : pris aux
+/// dossiers connus de Windows (FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon), pas aux variables
+/// CommonProgramFiles / LOCALAPPDATA, que choisit qui lance le processus.
 #[cfg(windows)]
 pub fn vst3_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(pf) = std::env::var_os("CommonProgramFiles").map(PathBuf::from) {
-        dirs.push(pf.join("VST3"));
+    use windows::Win32::UI::Shell::{FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon};
+    [FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon].iter().filter_map(known_folder).map(|d| d.join("VST3")).collect()
+}
+
+/// Un dossier connu de Windows (SHGetKnownFolderPath), absolu, ou None.
+#[cfg(windows)]
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    // SAFETY : la chaine rendue par Windows est lue puis liberee par CoTaskMemFree, une fois
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string();
+        CoTaskMemFree(Some(p.0 as *const _));
+        Some(PathBuf::from(s.ok()?)).filter(|p| p.is_absolute())
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push(local.join("Programs").join("Common").join("VST3"));
-    }
-    dirs
 }
 
 /// Au demarrage du serveur (main.rs), Windows et (20 nov.) macOS : le fichier d'etat que lisent nos plugins (les enfants
@@ -1685,6 +1695,17 @@ mod f8_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (audit P2-8 c) Les dossiers VST 3 viennent des dossiers connus de Windows : les memes que d'habitude.
+    #[cfg(windows)]
+    #[test]
+    fn the_vst3_folders_are_windows_known_folders() {
+        let d = vst3_dirs();
+        assert_eq!(d.len(), 2, "{d:?}");
+        let common = std::env::var_os("CommonProgramFiles").map(PathBuf::from).unwrap().join("VST3");
+        assert_eq!(d[0].to_string_lossy().to_lowercase(), common.to_string_lossy().to_lowercase());
+        assert!(d[1].to_string_lossy().to_lowercase().ends_with(r"\appdata\local\programs\common\vst3"), "{d:?}");
+    }
 
     /// (audit P2-8 i) Le menage de ~/jobs (macOS) n'efface que les noms de rendu du compagnon.
     #[test]
