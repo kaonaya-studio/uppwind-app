@@ -1033,6 +1033,14 @@ pub struct RenderJob {
 /// Plafonds d'un rendu : 10 minutes d'entree (FREEZE_MAX_SECONDS du studio), 30 s de queue.
 pub const RENDER_MAX_SECONDS: f64 = 600.0;
 pub const RENDER_TAIL_MAX_SECONDS: f64 = 30.0;
+/// (3 dec., audit P2-8 h) La latence qu'un effet peut annoncer pour un rendu, au plus : au-dela, le rendu est refuse
+/// (la latence s'ajoute aux trames lues, sans autre borne).
+pub const RENDER_LATENCY_MAX_SECONDS: f64 = 10.0;
+
+/// (pure) La latence annoncee par l'effet est-elle acceptable pour un rendu a `rate` ?
+pub fn render_latency_ok(latency: u32, rate: f64) -> bool {
+    latency as f64 <= RENDER_LATENCY_MAX_SECONDS * rate
+}
 
 /// (23 nov., 0.4.14, relecture « les chemins in et out du rendu ne sont pas controles cote enfant ») Les fichiers d'un
 /// rendu sont ceux que le compagnon nomme (host.rs, job_paths) : dans le dossier jobs/ voisin de --states-dir,
@@ -1070,10 +1078,15 @@ pub fn render(inst: &mut Instance, job: &RenderJob) -> Result<(u64, u32, u64), S
     if bytes.len() != need {
         return Err(format!("input: {} bytes, {need} expected", bytes.len()));
     }
-    let input: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-    drop(bytes);
+    // (3 dec., audit P2-8 h) les echantillons sont lus dans `bytes` meme, sans copie en f32 a cote (10 minutes a 192 kHz :
+    // pres d'1 Go de moins)
+    let sample = |i: usize| f32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]]);
     inst.stop();
     inst.start_mode(job.rate, BLOCK as i32, true)?;
+    if !render_latency_ok(inst.latency, job.rate) {
+        inst.stop();
+        return Err(format!("the effect announces a latency of {} frames, more than {RENDER_LATENCY_MAX_SECONDS} s: not rendered", inst.latency));
+    }
     let latency = inst.latency as u64;
     let plug_tail = unsafe { inst.processor.getTailSamples() } as u64;
     let max_tail = (RENDER_TAIL_MAX_SECONDS * job.rate) as u64;
@@ -1094,7 +1107,7 @@ pub fn render(inst: &mut Instance, job: &RenderJob) -> Result<(u64, u32, u64), S
         if let Some(b) = eng.main_in() {
             for i in 0..n {
                 let f = pos as usize + i;
-                let (l, r) = if f < job.frames as usize { (input[2 * f], input[2 * f + 1]) } else { (0.0, 0.0) };
+                let (l, r) = if f < job.frames as usize { (sample(2 * f), sample(2 * f + 1)) } else { (0.0, 0.0) };
                 if mono_in {
                     if let Some(c) = b.get_mut(0) {
                         c[i] = 0.5 * (l + r);
@@ -1136,11 +1149,17 @@ pub fn render(inst: &mut Instance, job: &RenderJob) -> Result<(u64, u32, u64), S
     let last = out_buf.chunks_exact(2).rposition(|c| c[0].abs() > 1e-5 || c[1].abs() > 1e-5).map(|i| i as u64 + 1).unwrap_or(0);
     let keep = last.max(job.frames).min((out_buf.len() / 2) as u64) as usize;
     out_buf.truncate(keep * 2);
-    let mut raw = Vec::with_capacity(out_buf.len() * 4);
-    for x in &out_buf {
-        raw.extend_from_slice(&x.to_le_bytes());
+    drop(bytes);
+    // (3 dec., audit P2-8 h) ecrit par un tampon, sans une copie entiere de la sortie en octets
+    {
+        use std::io::Write as _;
+        let f = std::fs::File::create(&job.output).map_err(|e| format!("output: {e}"))?;
+        let mut w = std::io::BufWriter::with_capacity(1 << 16, f);
+        for x in &out_buf {
+            w.write_all(&x.to_le_bytes()).map_err(|e| format!("output: {e}"))?;
+        }
+        w.flush().map_err(|e| format!("output: {e}"))?;
     }
-    std::fs::write(&job.output, raw).map_err(|e| format!("output: {e}"))?;
     Ok(((out_buf.len() / 2) as u64, latency as u32, tail))
 }
 
@@ -1542,6 +1561,13 @@ mod tests {
         assert_eq!(orphaned(500, 600), cfg!(unix), "another parent");
         assert!(!orphaned(500, 500), "the companion is still there");
         assert!(!orphaned(0, 0));
+    }
+
+    /// (audit P2-8 h) La latence d'un rendu : 10 s au plus.
+    #[test]
+    fn render_latency_is_capped() {
+        assert!(render_latency_ok(0, 48_000.0) && render_latency_ok(480_000, 48_000.0));
+        assert!(!render_latency_ok(480_001, 48_000.0) && !render_latency_ok(u32::MAX, 192_000.0));
     }
 
     #[test]
