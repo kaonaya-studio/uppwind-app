@@ -789,6 +789,16 @@ fn main() {
         if matches!(raw.first().map(|s| s.as_str()), Some("--plug-scan" | "--plug-host")) && !uwl_vst3host::dev_build() {
             uwl_vst3host::child::only_from(host::vst3_dirs());
         }
+        // (3 dec., audit P2-8 d) macOS, version publiee : le compagnon (qui tient les autorisations d'enregistrement de
+        // l'ecran et d'Accessibilite, et garde la validation des bibliotheques) ne charge jamais un plugin lui-meme ; seul
+        // uppwind-link-host le fait (host.rs ne retombe plus sur le compagnon)
+        #[cfg(target_os = "macos")]
+        if matches!(raw.first().map(|s| s.as_str()), Some("--plug-scan" | "--plug-host")) && !uwl_vst3host::dev_build() {
+            const NOT_HERE: &str = "Uppwind Link loads plugins only through uppwind-link-host, next to it (install it from its .dmg)";
+            let v = if raw[0] == "--plug-scan" { json!({ "ok": false, "error": NOT_HERE }) } else { json!({ "event": "error", "error": NOT_HERE, "fatal": true }) };
+            println!("{v}");
+            std::process::exit(2);
+        }
         match raw.first().map(|s| s.as_str()) {
             Some("--plug-scan") if raw.len() == 2 => std::process::exit(uwl_vst3host::child::scan_main(std::path::Path::new(&raw[1]))),
             Some("--plug-host") => std::process::exit(match uwl_vst3host::child::HostArgs::parse(&raw[1..]) {

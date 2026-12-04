@@ -372,14 +372,22 @@ pub fn configure(state_file: PathBuf) {
             && std::process::Command::new(&h).arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim() == env!("CARGO_PKG_VERSION"))
                 .unwrap_or(false);
+        // (3 dec., audit P2-8 d) une version publiee ne retombe jamais sur le compagnon lui-meme (il tient les autorisations
+        // d'enregistrement de l'ecran et d'Accessibilite) : sans le bon helper, rien n'est heberge
         if same {
             h
         } else if h.is_file() {
             crate::log(&format!("plugin host: {} is not version {}: install Uppwind Link again (its .dmg), so that plugins load", crate::install::HOST_HELPER, env!("CARGO_PKG_VERSION")));
+            if !uwl_vst3host::dev_build() {
+                return;
+            }
+            exe
+        } else if uwl_vst3host::dev_build() {
+            crate::log("plugin host: uppwind-link-host is not next to the companion: plugins load in the companion's own program (development build)");
             exe
         } else {
-            crate::log("plugin host: uppwind-link-host is not next to the companion: plugins load in the companion's own program (fine for a build from source; a signed release cannot load other makers' plugins that way)");
-            exe
+            crate::log("plugin host: uppwind-link-host is not next to the companion: plugins are not hosted (install Uppwind Link from its .dmg)");
+            return;
         }
     };
     // (23 nov., 0.4.15) ceux d'un compagnon parti d'un coup (tue, plante) : seulement les vieux (un compagnon d'essai peut
@@ -407,10 +415,12 @@ fn mac_data_dir(home: &Path, state_parent: &Path) -> PathBuf {
         let _ = std::fs::remove_file(home.join("vst3-scan.json"));
         // (24 nov., relecture) les rendus laisses dans ~/jobs par une 0.4.13 ou 0.4.14 arretee brutalement (lisibles par
         // les autres comptes) : effaces, puis le dossier s'il est vide
+        // (3 dec., audit P2-8 i) seulement les noms exacts du compagnon (job-<pid>-<n>.in|.out, render_paths) : un
+        // « job-123.out » de la personne reste
         if let Ok(rd) = std::fs::read_dir(home.join("jobs")) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if n.starts_with("job-") && (n.ends_with(".in") || n.ends_with(".out")) && e.file_type().is_ok_and(|t| t.is_file()) {
+                if is_job_file_name(&n) && e.file_type().is_ok_and(|t| t.is_file()) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -434,6 +444,15 @@ fn data_dir_for(home: &Path, state_parent: &Path) -> PathBuf {
     } else {
         state_parent.to_path_buf()
     }
+}
+
+/// (pure, 3 dec., audit P2-8 i) Un nom de fichier de rendu du compagnon : `job-<pid>-<n>.in` ou `.out` (render_paths),
+/// des chiffres seulement (10 au plus chacun), rien d'autre.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_job_file_name(n: &str) -> bool {
+    let Some(stem) = n.strip_prefix("job-").and_then(|r| r.strip_suffix(".in").or_else(|| r.strip_suffix(".out"))) else { return false };
+    let digits = |x: &str| !x.is_empty() && x.len() <= 10 && x.bytes().all(|b| b.is_ascii_digit());
+    matches!(stem.split_once('-'), Some((pid, k)) if digits(pid) && digits(k))
 }
 
 pub fn available() -> bool {
@@ -1666,6 +1685,20 @@ mod f8_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (audit P2-8 i) Le menage de ~/jobs (macOS) n'efface que les noms de rendu du compagnon.
+    #[test]
+    fn only_the_companions_render_files_are_swept() {
+        for ok in ["job-123-1.in", "job-123-1.out", "job-4294967295-99.out"] {
+            assert!(is_job_file_name(ok), "{ok}");
+        }
+        for bad in ["job-123.out", "job-123.in", "job--1.in", "job-1-.out", "job-a-1.in", "job-1-1.wav", "job-1-1.out.bak", "Job-1-1.in", "job-12345678901-1.in", "job-1-1-1.in", "x-job-1-1.in"] {
+            assert!(!is_job_file_name(bad), "{bad}");
+        }
+        // le meme format que render_paths
+        let p = std::process::id();
+        assert!(is_job_file_name(&format!("job-{p}-7.in")) && is_job_file_name(&format!("job-{p}-7.out")));
+    }
 
     /// (24 nov., audit M6) le compagnon installe range les donnees de l'hote hors du dossier personnel ; un essai, a cote
     /// de son fichier d'etat

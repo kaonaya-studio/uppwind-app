@@ -10,6 +10,8 @@ Earlier versions: see the notes of each GitHub release.
 - Small hardening of what the companion starts: links open only when they are `https://` addresses (Windows too); the cleanup after uninstall or a failed update finds System32 with `GetSystemDirectoryW` and is skipped when a path holds `%` or `"`; the Microsoft Store build refuses `--plugins-elevated`.
 - The plugins' port (Uppwind Link Return and Notes) writes at most 10 refusal lines a minute to `companion.log`, then their number, like the studio's port; each port has its own count.
 - **A hosted plugin's saved settings are bound to its class.** `plugin-states\<sha256>.bin` is now `UWS2`: the plugin's 16-byte class id, then the settings as before; a file written by another class is refused like a damaged one (the plugin opens with its defaults). Files from earlier versions (`UWS1`) are still read, and saved again as `UWS2` at the next save, so no settings are lost.
+- **Plugin host, Windows.** A child (`--plug-scan`, `--plug-host`) of a published build loads modules only from the VST 3 folders the scan reads, and a child that cannot be tied to the companion's job object is stopped (the request fails); a render refuses an effect announcing more than 10 s of latency.
+- **Plugin host, macOS (to be tried on a Mac).** If macOS refuses the restart that drops the companion's permissions, `uppwind-link-host` loads nothing; a published companion never loads plugins itself when the helper is missing or of another version; the helper loads the resolved path it checked; the start-up cleanup of `~/jobs` removes only the companion's own `job-<pid>-<n>.in|.out` files.
 
 ## 0.4.19
 
