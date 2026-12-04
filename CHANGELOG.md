@@ -7,6 +7,7 @@ Earlier versions: see the notes of each GitHub release.
 - `RELEASING.md` and `SECURITY.md`: the account's old name (`alakazam777`) is kept as an empty organisation, so that companions up to 0.4.15, which update through it without checking a signature, still reach this repository; it must never hold a repository `uppwind-app`, and the redirect is checked before each release.
 - **The downloaded update is held from its check to its start.** The exe written in `updates\` is opened without write or delete sharing, read back and hashed through that handle, its version block read, and the handle kept until `CreateProcessW` returns; before, it was read back by its path and closed, then started by its path.
 - `UWC_DWM_DUMP` (writes captured window images to a folder) and `UWLINK_DEV_FILE` (another state file for Live's script channel) are read only by development builds, like `UWL_HOST_*`; the tests still set `UWLINK_DEV_FILE`.
+- Small hardening of what the companion starts: links open only when they are `https://` addresses (Windows too); the cleanup after uninstall or a failed update finds System32 with `GetSystemDirectoryW` and is skipped when a path holds `%` or `"`; the Microsoft Store build refuses `--plugins-elevated`.
 
 ## 0.4.19
 
