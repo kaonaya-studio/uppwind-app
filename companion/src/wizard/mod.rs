@@ -477,13 +477,54 @@ impl<F: Fn(&str)> flow::Hooks for RealHooks<F> {
 /// (26 oct.) cmd.exe de System32, par son chemin complet : Rust cherche un nom nu d'abord dans le dossier de l'exe, et
 /// l'exe telecharge tourne depuis Telechargements (un « cmd.exe » pose a cote serait lance).
 pub fn system_cmd() -> PathBuf {
-    let root = ["SystemRoot", "windir"]
-        .iter()
-        .filter_map(|v| std::env::var_os(v))
-        .map(PathBuf::from)
-        .find(|p| p.is_absolute() && p.join("System32").join("cmd.exe").is_file())
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    root.join("System32").join("cmd.exe")
+    system32().join("cmd.exe")
+}
+
+/// (3 dec., audit P2-5) Le dossier System32, tel que Windows le donne (GetSystemDirectoryW), jamais d'apres une
+/// variable d'environnement (SystemRoot, windir : un autre programme du compte peut les poser). Ailleurs, ou si
+/// l'appel echoue : C:\Windows\System32.
+pub fn system32() -> PathBuf {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+        let mut buf = [0u16; 512];
+        // SAFETY : un tampon a nous ; la longueur rendue est celle ecrite (sans le 0), ou 0 / plus que le tampon en cas
+        // d'echec
+        let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+        if n > 0 && n < buf.len() {
+            let p = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+            if p.is_absolute() {
+                return p;
+            }
+        }
+    }
+    PathBuf::from(r"C:\Windows\System32")
+}
+
+/// (pure, 3 dec., audit P2-5) La ligne que `cleanup_after_exit` passe a cmd.exe. cmd.exe remplace `%NOM%` meme entre
+/// guillemets, et un guillemet fermerait la citation : un chemin qui contient `%` ou `"` donnerait un autre chemin a
+/// `del` ou a `rd /s /q`. Dans ce cas → None : rien n'est lance. Aussi None quand il n'y a rien a effacer.
+pub fn cleanup_line(sys32: &Path, files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[PathBuf]) -> Option<String> {
+    if files.is_empty() && empty_dirs.is_empty() && trees.is_empty() {
+        return None;
+    }
+    let all = files.iter().chain(empty_dirs).chain(trees).map(|p| p.as_path()).chain([sys32]);
+    if all.map(|p| p.to_string_lossy()).any(|s| s.contains('%') || s.contains('"')) {
+        return None;
+    }
+    // (24 nov., audit M7) PING.EXE par son chemin complet : un nom nu est d'abord cherche par cmd.exe dans le dossier
+    // courant (Telechargements, ou le compagnon telecharge est lance) ; un « ping.cmd » pose la y aurait tourne
+    let mut cmd = format!("\"{}\" -n 4 127.0.0.1 >nul", sys32.join("PING.EXE").display());
+    for f in files {
+        cmd.push_str(&format!(" & del /f /q \"{}\"", f.display()));
+    }
+    for t in trees {
+        cmd.push_str(&format!(" & rd /s /q \"{}\" 2>nul", t.display()));
+    }
+    for d in empty_dirs {
+        cmd.push_str(&format!(" & rd \"{}\" 2>nul", d.display()));
+    }
+    Some(cmd)
 }
 
 /// Apres la sortie de ce processus (3 s) : efface ces fichiers, ces arbres (les donnees d'une fenetre), puis ces
@@ -496,19 +537,11 @@ pub fn cleanup_after_exit(files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[Pa
     if files.is_empty() && empty_dirs.is_empty() && trees.is_empty() {
         return;
     }
-    // (24 nov., audit M7) PING.EXE par son chemin complet : un nom nu est d'abord cherche par cmd.exe dans le dossier
-    // courant (Telechargements, ou le compagnon telecharge est lance) ; un « ping.cmd » pose la y aurait tourne
-    let sys32 = system_cmd().parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32"));
-    let mut cmd = format!("\"{}\" -n 4 127.0.0.1 >nul", sys32.join("PING.EXE").display());
-    for f in files {
-        cmd.push_str(&format!(" & del /f /q \"{}\"", f.display()));
-    }
-    for t in trees {
-        cmd.push_str(&format!(" & rd /s /q \"{}\" 2>nul", t.display()));
-    }
-    for d in empty_dirs {
-        cmd.push_str(&format!(" & rd \"{}\" 2>nul", d.display()));
-    }
+    let sys32 = system32();
+    let Some(cmd) = cleanup_line(&sys32, files, empty_dirs, trees) else {
+        crate::log("cleanup: a path holds % or \", nothing is removed after exit (remove the leftovers by hand)");
+        return;
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -522,6 +555,8 @@ pub fn cleanup_after_exit(files: &[PathBuf], empty_dirs: &[PathBuf], trees: &[Pa
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn();
     }
+    #[cfg(not(windows))]
+    let _ = (sys32, cmd);
 }
 
 /// (29 nov., 0.4.18, pure) Les restes d'une mise a jour que la copie installee (`running`, lancee avec `--replace`)
@@ -966,7 +1001,40 @@ mod tests {
     fn the_cleanup_runs_the_cmd_of_system32_never_a_bare_name() {
         let c = super::system_cmd();
         assert!(c.is_absolute() && c.is_file(), "{}", c.display());
-        assert!(c.ends_with(r"System32\cmd.exe"), "{}", c.display());
+        // (GetSystemDirectoryW rend souvent « C:\WINDOWS\system32 » : la casse n'est pas comparee)
+        assert!(c.to_string_lossy().to_lowercase().ends_with(r"\system32\cmd.exe"), "{}", c.display());
+    }
+
+    /// (audit P2-5) System32 vient de Windows, pas de SystemRoot / windir.
+    #[test]
+    fn system32_does_not_follow_the_environment() {
+        let s = super::system32();
+        assert!(s.is_absolute() && s.join("cmd.exe").is_file(), "{}", s.display());
+        let lower = s.to_string_lossy().to_lowercase();
+        assert!(lower.ends_with(r"\system32"), "{lower}");
+    }
+
+    /// (audit P2-5) Un chemin avec % ou " : rien n'est passe a cmd.exe.
+    #[test]
+    fn the_cleanup_line_refuses_percent_signs_and_quotes() {
+        use std::path::{Path, PathBuf};
+        let sys = Path::new(r"C:\Windows\System32");
+        let f = [PathBuf::from(r"C:\Users\a\AppData\Local\Uppwind Link\updates\uppwind-companion-9.0.0.exe")];
+        let t = [PathBuf::from(r"C:\Users\a\AppData\Local\Uppwind Link\data")];
+        let d = [PathBuf::from(r"C:\Users\a\AppData\Local\Uppwind Link")];
+        let line = super::cleanup_line(sys, &f, &d, &t).unwrap();
+        assert!(line.starts_with(r#""C:\Windows\System32\PING.EXE" -n 4 127.0.0.1 >nul"#), "{line}");
+        assert!(line.contains(r#" & del /f /q "C:\Users\a\AppData\Local\Uppwind Link\updates\uppwind-companion-9.0.0.exe""#), "{line}");
+        assert!(line.contains(r#" & rd /s /q "C:\Users\a\AppData\Local\Uppwind Link\data" 2>nul"#), "{line}");
+        assert!(line.ends_with(r#" & rd "C:\Users\a\AppData\Local\Uppwind Link" 2>nul"#), "{line}");
+        assert_eq!(super::cleanup_line(sys, &[], &[], &[]), None, "nothing to remove");
+        for bad in [r"C:\Users\%USERPROFILE%\x", r"C:\x%TEMP", r#"C:\x" & calc & ""#] {
+            let b = [PathBuf::from(bad)];
+            assert_eq!(super::cleanup_line(sys, &b, &[], &[]), None, "file {bad}");
+            assert_eq!(super::cleanup_line(sys, &[], &b, &[]), None, "dir {bad}");
+            assert_eq!(super::cleanup_line(sys, &[], &[], &b), None, "tree {bad}");
+            assert_eq!(super::cleanup_line(Path::new(bad), &f, &[], &[]), None, "system32 {bad}");
+        }
     }
 }
 
