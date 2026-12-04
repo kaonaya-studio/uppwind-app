@@ -9,6 +9,7 @@ Earlier versions: see the notes of each GitHub release.
 - `UWC_DWM_DUMP` (writes captured window images to a folder) and `UWLINK_DEV_FILE` (another state file for Live's script channel) are read only by development builds, like `UWL_HOST_*`; the tests still set `UWLINK_DEV_FILE`.
 - Small hardening of what the companion starts: links open only when they are `https://` addresses (Windows too); the cleanup after uninstall or a failed update finds System32 with `GetSystemDirectoryW` and is skipped when a path holds `%` or `"`; the Microsoft Store build refuses `--plugins-elevated`.
 - The plugins' port (Uppwind Link Return and Notes) writes at most 10 refusal lines a minute to `companion.log`, then their number, like the studio's port; each port has its own count.
+- **A hosted plugin's saved settings are bound to its class.** `plugin-states\<sha256>.bin` is now `UWS2`: the plugin's 16-byte class id, then the settings as before; a file written by another class is refused like a damaged one (the plugin opens with its defaults). Files from earlier versions (`UWS1`) are still read, and saved again as `UWS2` at the next save, so no settings are lost.
 
 ## 0.4.19
 

@@ -137,11 +137,23 @@ fn parse_cid(s: &str) -> Option<TUID> {
     Some(t)
 }
 
-// ── L'etat sur disque : « UWS1 », le composant, le controleur ───────────────────────────────────────────────────
+// ── L'etat sur disque : « UWS2 », la classe, le composant, le controleur ────────────────────────────────────────
+//
+// (3 dec., audit P2-8 a) « UWS2 » + les 16 octets de l'identifiant de classe du plugin qui l'a ecrit + la suite comme
+// « UWS1 » (la longueur et les octets du composant, puis ceux du controleur, ou u32::MAX). La classe est sous
+// l'empreinte (le nom du fichier) : un etat ecrit par un plugin n'est jamais donne a un autre. Les fichiers « UWS1 »
+// d'avant (sans classe) sont encore lus, et reecrits en « UWS2 » au prochain enregistrement : les reglages deja
+// enregistres ne sont pas perdus, mais un fichier UWS1 n'est lie a aucune classe (choix B, en attendant la decision de
+// Lucas : les refuser ferait perdre une fois tous les reglages enregistres avant cette version).
 
-pub fn pack_state(comp: &[u8], ctrl: Option<&[u8]>) -> Vec<u8> {
-    let mut v = Vec::with_capacity(12 + comp.len() + ctrl.map(|c| c.len()).unwrap_or(0));
-    v.extend_from_slice(b"UWS1");
+fn cid_bytes(cid: &TUID) -> [u8; 16] {
+    cid.map(|b| b as u8)
+}
+
+pub fn pack_state(cid: &TUID, comp: &[u8], ctrl: Option<&[u8]>) -> Vec<u8> {
+    let mut v = Vec::with_capacity(28 + comp.len() + ctrl.map(|c| c.len()).unwrap_or(0));
+    v.extend_from_slice(b"UWS2");
+    v.extend_from_slice(&cid_bytes(cid));
     v.extend_from_slice(&(comp.len() as u32).to_le_bytes());
     v.extend_from_slice(comp);
     match ctrl {
@@ -154,15 +166,33 @@ pub fn pack_state(comp: &[u8], ctrl: Option<&[u8]>) -> Vec<u8> {
     v
 }
 
-pub fn unpack_state(b: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
-    if b.len() < 12 || &b[..4] != b"UWS1" {
+/// Un etat lu : la classe qui l'a ecrit (None : un fichier « UWS1 », d'avant), le composant, le controleur.
+pub type State = (Option<[u8; 16]>, Vec<u8>, Option<Vec<u8>>);
+
+pub fn unpack_state(b: &[u8]) -> Option<State> {
+    let (cid, body) = match b.get(..4)? {
+        b"UWS2" => (Some(b.get(4..20)?.try_into().ok()?), &b[20..]),
+        b"UWS1" => (None, &b[4..]),
+        _ => return None,
+    };
+    if body.len() < 8 {
         return None;
     }
-    let n = u32::from_le_bytes(b[4..8].try_into().ok()?) as usize;
-    let comp = b.get(8..8 + n)?.to_vec();
-    let at = 8 + n;
-    let m = u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?);
-    let ctrl = if m == u32::MAX { None } else { Some(b.get(at + 4..at + 4 + m as usize)?.to_vec()) };
+    let n = u32::from_le_bytes(body[..4].try_into().ok()?) as usize;
+    let comp = body.get(4..4usize.checked_add(n)?)?.to_vec();
+    let at = 4 + n;
+    let m = u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?);
+    let ctrl = if m == u32::MAX { None } else { Some(body.get(at + 4..(at + 4).checked_add(m as usize)?)?.to_vec()) };
+    Some((cid, comp, ctrl))
+}
+
+/// (pure, audit P2-8 a) L'etat lu dans un fichier est-il pour la classe `cid` ? Un « UWS2 » d'une autre classe : non
+/// (comme un fichier abime). Un « UWS1 » : oui (voir plus haut).
+pub fn state_for(b: &[u8], cid: &TUID) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let (from, comp, ctrl) = unpack_state(b)?;
+    if from.is_some_and(|f| f != cid_bytes(cid)) {
+        return None;
+    }
     Some((comp, ctrl))
 }
 
@@ -520,8 +550,9 @@ fn run(a: HostArgs) -> Result<(), String> {
             return Err("--state must be a state file of --states-dir".into());
         }
         // (20 nov., relecture) un fichier abime (une ecriture coupee d'avant) : le plugin s'ouvre avec ses reglages par
-        // defaut, et le dit ; jamais des octets qui ne sont pas les siens
-        let ok = std::fs::read(p).ok().filter(|b| sha256_hex(b) == name).and_then(|b| unpack_state(&b));
+        // defaut, et le dit ; jamais des octets qui ne sont pas les siens. (3 dec., audit P2-8 a) Un etat ecrit par une
+        // autre classe est traite de meme (state_for).
+        let ok = std::fs::read(p).ok().filter(|b| sha256_hex(b) == name).and_then(|b| state_for(&b, &cid));
         match ok {
             Some((c, k)) => inst.set_state(&c, k.as_deref())?,
             None => out(json!({ "event": "notice", "notice": "the saved settings of this plugin were damaged: it opens with its defaults" })),
@@ -761,7 +792,7 @@ fn run(a: HostArgs) -> Result<(), String> {
                 match v["cmd"].as_str().unwrap_or("") {
                     "save" => {
                         drop(q);
-                        save_cmd(&inst, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone());
+                        save_cmd(&inst, &cid, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone());
                     }
                     "mix" | "tempo" => {
                         drop(q);
@@ -804,7 +835,7 @@ fn run(a: HostArgs) -> Result<(), String> {
                 let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                 match v["cmd"].as_str().unwrap_or("") {
                     "quit" => break 'ui,
-                    "save" => save_cmd(&inst, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone()),
+                    "save" => save_cmd(&inst, &cid, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone()),
                     "editor" | "view" => {
                         let on = if v["cmd"] == "editor" { v["show"].as_bool().unwrap_or(false) } else { v["open"].as_bool().unwrap_or(false) };
                         if v["cmd"] == "editor" {
@@ -930,7 +961,7 @@ fn run(a: HostArgs) -> Result<(), String> {
 }
 
 /// « save » : l'etat du plugin ecrit dans le dossier des etats (son empreinte pour nom), → {"event":"saved"}.
-fn save_cmd(inst: &Instance, states_dir: &Path, last_saved: &mut Option<(String, usize)>, last_mark: &mut u64, opened: u64, n: Value) {
+fn save_cmd(inst: &Instance, cid: &TUID, states_dir: &Path, last_saved: &mut Option<(String, usize)>, last_mark: &mut u64, opened: u64, n: Value) {
     // (19 nov.) l'etat de certains plugins change de quelques octets sans qu'on touche a rien (Diva) :
     // il n'est relu que si le plugin a dit un changement (un geste dans l'editeur, restartComponent)
     // depuis le dernier enregistrement — sinon une empreinte de plus toutes les 15 s (Kontakt : 160 Ko)
@@ -942,7 +973,7 @@ fn save_cmd(inst: &Instance, states_dir: &Path, last_saved: &mut Option<(String,
     }
     match inst.get_state() {
         Ok((c, k)) => {
-            let blob = pack_state(&c, k.as_deref());
+            let blob = pack_state(cid, &c, k.as_deref());
             let sha = sha256_hex(&blob);
             let path = states_dir.join(format!("{sha}.bin"));
             let r = if std::fs::read(&path).map(|b| sha256_hex(&b) == sha).unwrap_or(false) { Ok(()) } else { write_state(states_dir, &path, &blob) };
@@ -1515,12 +1546,46 @@ mod tests {
 
     #[test]
     fn state_round_trip() {
-        let b = pack_state(b"abc", Some(b"xy"));
-        assert_eq!(unpack_state(&b), Some((b"abc".to_vec(), Some(b"xy".to_vec()))));
-        let b = pack_state(b"", None);
-        assert_eq!(unpack_state(&b), Some((Vec::new(), None)));
+        let a = parse_cid("000102030405060708090a0b0c0d0e0f").unwrap();
+        let ab: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let b = pack_state(&a, b"abc", Some(b"xy"));
+        assert_eq!(&b[..4], b"UWS2");
+        assert_eq!(unpack_state(&b), Some((Some(ab), b"abc".to_vec(), Some(b"xy".to_vec()))));
+        let b = pack_state(&a, b"", None);
+        assert_eq!(unpack_state(&b), Some((Some(ab), Vec::new(), None)));
         assert_eq!(unpack_state(b"UWS1\x05\0\0\0ab"), None);
         assert_eq!(unpack_state(b"nope"), None);
+        assert_eq!(unpack_state(b""), None);
+        // tronque : dans la classe, dans les longueurs, dans les octets
+        let full = pack_state(&a, b"abcdef", Some(b"xyz"));
+        for cut in 0..full.len() {
+            assert_eq!(unpack_state(&full[..cut]), None, "cut at {cut}");
+        }
+        // des longueurs enormes ne debordent pas
+        let mut huge = b"UWS2".to_vec();
+        huge.extend_from_slice(&ab);
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge.extend_from_slice(b"abcd");
+        assert_eq!(unpack_state(&huge), None);
+    }
+
+    /// (audit P2-8 a) Un etat n'est donne qu'a la classe qui l'a ecrit ; un « UWS1 » d'avant est encore lu (choix B).
+    #[test]
+    fn a_state_is_bound_to_its_class() {
+        let a = parse_cid("000102030405060708090a0b0c0d0e0f").unwrap();
+        let b = parse_cid("ff0102030405060708090a0b0c0d0e0f").unwrap();
+        let blob = pack_state(&a, b"settings", Some(b"ctrl"));
+        assert_eq!(state_for(&blob, &a), Some((b"settings".to_vec(), Some(b"ctrl".to_vec()))));
+        assert_eq!(state_for(&blob, &b), None, "another class");
+        assert_eq!(state_for(&blob[..blob.len() - 1], &a), None, "truncated");
+        // un fichier UWS1 d'une version d'avant : lu pour n'importe quelle classe
+        let mut old = b"UWS1".to_vec();
+        old.extend_from_slice(&3u32.to_le_bytes());
+        old.extend_from_slice(b"abc");
+        old.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(state_for(&old, &a), Some((b"abc".to_vec(), None)));
+        assert_eq!(state_for(&old, &b), Some((b"abc".to_vec(), None)));
+        assert_eq!(unpack_state(&old), Some((None, b"abc".to_vec(), None)));
     }
 
     #[test]
@@ -1572,7 +1637,7 @@ mod tests {
     fn state_written_whole() {
         let d = std::env::temp_dir().join(format!("uw-states-p{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let blob = pack_state(b"settings", None);
+        let blob = pack_state(&[0; 16], b"settings", None);
         let path = d.join(sha256_hex(&blob));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(&path, &blob[..3]).unwrap();
