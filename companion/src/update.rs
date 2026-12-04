@@ -424,14 +424,46 @@ pub fn updates_dir(app_dir: &Path) -> PathBuf {
 /// Le compte rendu de la derniere mise a jour (ecrit par `--self-update`, lu par la fenetre d'etat).
 pub const LAST_NAME: &str = "last-update.json";
 
+/// (3 dec., audit P2-1) L'exe verifie, tenu ouvert depuis sa verification : sous Windows en lecture, en partage de
+/// lecture seulement (`plugin_install::elevate::hold` : ni ecriture, ni renommage, ni effacement, ni renommage de son
+/// dossier tant qu'il vit). `download_and_start` le garde jusqu'au retour de CreateProcessW, puis le lache (le nouvel
+/// exe doit pouvoir etre efface plus tard : `sweep_update_leftovers`). Ailleurs, rien n'est tenu.
+#[derive(Debug)]
+pub struct Held {
+    #[cfg(windows)]
+    _file: std::fs::File,
+}
+
+/// (audit P2-1) Ouvre `file` et le tient (sous Windows sans partage d'ecriture ni d'effacement), puis le relit PAR
+/// CETTE POIGNEE → la poignee et les octets lus. Un fichier qui ne peut pas etre tenu est une erreur, jamais une
+/// relecture par le chemin.
+fn hold_and_read(file: &Path) -> Result<(Held, Vec<u8>), String> {
+    use std::io::Read;
+    #[cfg(windows)]
+    let mut f = crate::plugin_install::elevate::hold(file).map_err(|e| format!("cannot hold {} while it is checked ({e})", file.display()))?;
+    #[cfg(not(windows))]
+    let mut f = std::fs::File::open(file).map_err(|e| format!("cannot read {} back ({e})", file.display()))?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).map_err(|e| format!("cannot read {} back ({e})", file.display()))?;
+    #[cfg(windows)]
+    let held = Held { _file: f };
+    #[cfg(not(windows))]
+    let held = {
+        drop(f);
+        Held {}
+    };
+    Ok((held, bytes))
+}
+
 /// Telecharge SHA256SUMS de `rel` et sa signature, verifie la signature, PUIS telecharge l'exe, le verifie, l'ecrit
-/// dans `dir` et le relit → son chemin et son SHA-256. Rien n'est lance.
-pub fn fetch_verified(rel: &Release, dir: &Path) -> Result<(PathBuf, String), String> {
+/// dans `dir` et le relit par une poignee qui le tient → son chemin, son SHA-256 et cette poignee (`Held`). Rien
+/// n'est lance.
+pub fn fetch_verified(rel: &Release, dir: &Path) -> Result<(PathBuf, String, Held), String> {
     fetch_verified_with(rel, dir, UPDATE_KEYS, &|url, max| http_get(url, "application/octet-stream", max))
 }
 
 /// `fetch_verified`, avec ses cles et son telechargement (`get` : l'adresse, la taille permise → les octets).
-fn fetch_verified_with(rel: &Release, dir: &Path, keys: &[&str], get: &dyn Fn(&str, usize) -> Result<Vec<u8>, String>) -> Result<(PathBuf, String), String> {
+fn fetch_verified_with(rel: &Release, dir: &Path, keys: &[&str], get: &dyn Fn(&str, usize) -> Result<Vec<u8>, String>) -> Result<(PathBuf, String, Held), String> {
     // (24 nov., audit E2) la signature d'abord : tant qu'elle n'est pas bonne, l'exe n'est ni telecharge ni ecrit
     let sums = get(&rel.sums_url(), MAX_SUMS)?;
     let sig = get(&rel.sig_url(), MAX_SIG)?;
@@ -444,18 +476,28 @@ fn fetch_verified_with(rel: &Release, dir: &Path, keys: &[&str], get: &dyn Fn(&s
     let file = dir.join(format!("uppwind-companion-{}.exe", rel.version));
     let _ = std::fs::remove_file(&file);
     std::fs::write(&file, &bytes).map_err(|e| format!("cannot write {} ({e})", file.display()))?;
-    // relu depuis le disque : ce qui est lance est ce qui a ete verifie
-    let again = std::fs::read(&file).map_err(|e| format!("cannot read {} back ({e})", file.display()))?;
+    // relu depuis le disque, par la poignee qui le tient desormais (audit P2-1) : ce qui est lance est ce qui a ete
+    // verifie, et personne ne peut plus le changer avant son lancement
+    let (held, again) = match hold_and_read(&file) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = std::fs::remove_file(&file);
+            return Err(e);
+        }
+    };
     if crate::plugin_install::sha256::hex(&again) != sha {
+        drop(held); // sinon l'effacement echouerait
         let _ = std::fs::remove_file(&file);
         return Err("the file changed on disk after it was checked: nothing is installed".into());
     }
-    // (11 nov.) la version que l'exe porte lui-meme (son bloc de version), pas seulement celle du tag
+    // (11 nov.) la version que l'exe porte lui-meme (son bloc de version), pas seulement celle du tag ; lue pendant
+    // que le fichier est tenu
     if let Err(e) = own_version_is(&file, rel) {
+        drop(held);
         let _ = std::fs::remove_file(&file);
         return Err(e);
     }
-    Ok((file, sha))
+    Ok((file, sha, held))
 }
 
 /// (11 nov.) Le bloc de version de `file` dit-il la version de la release ? (pas de bloc : non)
@@ -523,7 +565,8 @@ pub fn console(download: Option<&Path>) -> i32 {
     println!("latest release: {} ({}){}", c.release.version, c.release.tag, if c.newer { " · newer than this one" } else { " · not newer than this one" });
     let Some(dir) = download else { return 0 };
     match fetch_verified(&c.release, dir) {
-        Ok((file, sha)) => {
+        // rien n'est lance : la poignee est lachee tout de suite
+        Ok((file, sha, _)) => {
             println!("downloaded and checked: {} ({SUMS_NAME} signed for {} by an Uppwind update key; SHA-256 {sha}, the same as {SUMS_NAME}{})", file.display(), c.release.tag, if c.release.exe_sha256.is_some() { " and GitHub's digest" } else { "" });
             println!("nothing was installed or started");
             0
@@ -666,7 +709,8 @@ pub fn download_and_start(updates: &Path, show: bool, extra_args: &[String], bus
         if !cfg!(windows) {
             return Err("Download the new version from its release page.".into());
         }
-        let (file, _) = fetch_verified(&rel, updates)?;
+        // (audit P2-1) `held` tient l'exe verifie jusqu'au retour de CreateProcessW
+        let (file, _, held) = fetch_verified(&rel, updates)?;
         // (11 nov.) le telechargement a pu durer : un studio connecte entre-temps serait coupe
         if busy.is_some_and(|b| b()) {
             return Err(WAIT_BUSY.into());
@@ -676,7 +720,9 @@ pub fn download_and_start(updates: &Path, show: bool, extra_args: &[String], bus
             args.push("--show".into());
         }
         args.extend(extra_args.iter().cloned());
-        crate::wizard::spawn_detached(&file, &args)?;
+        let started = crate::wizard::spawn_detached(&file, &args);
+        drop(held);
+        started?;
         Ok(format!("Installing Uppwind Link {}: it restarts in a few seconds.", rel.version))
     })();
     if r.is_err() {
@@ -1017,6 +1063,38 @@ mod tests {
             assert!(e.contains("says it is version 10.") || e.contains("says it is version 6."), "{e}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// (audit P2-1) Tant que `Held` vit, l'exe verifie ne peut etre ni reecrit, ni efface, ni renomme, ni son dossier
+    /// renomme ; ce qui a ete relu est bien le fichier ; son bloc de version se lit toujours (sinon toute vraie mise a
+    /// jour echouerait) ; une fois lache, il s'efface.
+    #[cfg(windows)]
+    #[test]
+    fn the_verified_exe_is_held_until_it_is_started() {
+        let base = std::env::temp_dir().join(format!("uwc-upd-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("updates");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("uppwind-companion-9.0.0.exe");
+        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join("PING.EXE");
+        std::fs::copy(&ping, &exe).unwrap();
+        let want = std::fs::read(&ping).unwrap();
+        let (held, read) = hold_and_read(&exe).unwrap();
+        assert_eq!(read, want, "read through the held handle");
+        assert!(std::fs::write(&exe, b"MZ other").is_err(), "written while held");
+        assert!(std::fs::remove_file(&exe).is_err(), "removed while held");
+        assert!(std::fs::rename(&exe, dir.join("other.exe")).is_err(), "renamed while held");
+        assert!(std::fs::rename(&dir, base.join("moved")).is_err(), "folder moved while held");
+        let v = crate::wizard::firstrun::file_version(&exe);
+        assert!(v.as_deref().is_some_and(|v| v.starts_with("10.") || v.starts_with("6.")), "version block not readable while held: {v:?}");
+        // le fichier tenu peut toujours etre lance (comme le fait download_and_start)
+        let st = std::process::Command::new(&exe).args(["-n", "1", "127.0.0.1"]).stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(st.success(), "the held exe did not start");
+        drop(held);
+        std::fs::remove_file(&exe).expect("removed once released");
+        let _ = std::fs::remove_dir_all(&base);
+        // un fichier absent : une erreur, jamais une relecture par le chemin
+        assert!(hold_and_read(&dir.join("missing.exe")).is_err());
     }
 
     #[test]
