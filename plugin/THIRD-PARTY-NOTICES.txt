@@ -159,7 +159,7 @@ Crates linked into the plugins' DLL (Windows, x86_64-pc-windows-msvc)
   parking_lot_core     0.9.12    MIT OR Apache-2.0
       Copyright (c) 2016 The Rust Project Developers
       https://github.com/Amanieu/parking_lot
-  pin-project-lite     0.2.17    Apache-2.0 OR MIT
+  pin-project-lite     0.2.19    Apache-2.0 OR MIT
       https://github.com/taiki-e/pin-project-lite
   powerfmt             0.2.1     MIT OR Apache-2.0
       Copyright (c) 2023 Jacob Pratt et al.
@@ -574,7 +574,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- MIT licence, as shipped by: anyhow 1.0.104, clap-sys 0.5.0, itoa 1.0.18, lazy_static 1.5.1, midi-consts 0.1.0, once_cell 1.21.4, pin-project-lite 0.2.17, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.154, thiserror 2.0.21, vst3 0.3.0, zmij 1.0.23, adler2 2.0.1
+--- MIT licence, as shipped by: anyhow 1.0.104, clap-sys 0.5.0, itoa 1.0.18, lazy_static 1.5.1, midi-consts 0.1.0, once_cell 1.21.4, pin-project-lite 0.2.19, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.154, thiserror 2.0.21, vst3 0.3.0, zmij 1.0.23, adler2 2.0.1
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
