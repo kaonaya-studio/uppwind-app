@@ -299,11 +299,17 @@ pub fn scan_main(module: &Path) -> i32 {
 
 /// (23 nov., 0.4.14, relecture « l'ordre de recherche des DLL ») Windows : le dossier courant retire de la recherche des
 /// DLL (SetDllDirectoryW("")) avant de charger un module ; ses propres DLL restent cherchees d'abord dans son dossier.
+/// (3 dec., audit P2-8 c) Et la recherche par defaut de ce processus reduite a System32 et aux dossiers ajoutes
+/// (SetDefaultDllDirectories) : le dossier de l'exe du compagnon (Telechargements, pour une copie telechargee) n'est
+/// plus jamais cherche pour une DLL demandee par son nom. Module::load ajoute le dossier de chaque module charge
+/// (AddDllDirectory) : les DLL d'un plugin sont toujours trouvees a cote de lui.
 pub fn safe_dll_search() {
     #[cfg(windows)]
     unsafe {
+        use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS};
         let empty = [0u16];
-        windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW(empty.as_ptr());
+        SetDllDirectoryW(empty.as_ptr());
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
     }
 }
 
