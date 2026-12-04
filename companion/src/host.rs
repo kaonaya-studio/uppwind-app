@@ -326,14 +326,16 @@ pub fn vst3_dirs() -> Vec<PathBuf> {
     [FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon].iter().filter_map(known_folder).map(|d| d.join("VST3")).collect()
 }
 
-/// Un dossier connu de Windows (SHGetKnownFolderPath), absolu, ou None.
+/// Un dossier connu de Windows (SHGetKnownFolderPath), absolu, ou None. Qu'il existe ou non (KF_FLAG_DONT_VERIFY) :
+/// le dossier VST 3 de l'utilisateur (%LOCALAPPDATA%\Programs\Common) n'existe souvent pas encore, et un plugin
+/// installe plus tard doit s'y charger sans redemarrer le compagnon, comme avant.
 #[cfg(windows)]
 fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
     // SAFETY : la chaine rendue par Windows est lue puis liberee par CoTaskMemFree, une fois
     unsafe {
-        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
         let s = p.to_string();
         CoTaskMemFree(Some(p.0 as *const _));
         Some(PathBuf::from(s.ok()?)).filter(|p| p.is_absolute())
