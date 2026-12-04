@@ -69,6 +69,41 @@ pub(crate) fn out(v: Value) {
     }
 }
 
+/// (3 dec., audit P2-8 c) Les dossiers d'ou un module peut etre charge (`only_from`, pose par le compagnon publie sous
+/// Windows : les dossiers VST 3 que son scan parcourt). Vide : aucune restriction (une version de developpement, les
+/// hotes d'essai).
+static MODULE_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Le refus d'un module hors des dossiers VST 3 (Windows ; macOS : uppwind-link-host, mac::OUTSIDE).
+pub const OUTSIDE_WIN: &str = r"this plugin is not in the VST3 folders (Common Files\VST3, %LOCALAPPDATA%\Programs\Common\VST3)";
+
+/// (audit P2-8 c) N'accepter un module (et le bundle de nos plugins) que dans ces dossiers.
+pub fn only_from(roots: Vec<PathBuf>) {
+    *MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = roots;
+}
+
+fn module_allowed(p: &Path) -> bool {
+    let roots = MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    roots.is_empty() || inside_roots(p, &roots)
+}
+
+/// (pure, audit P2-8 c) `p` est-il dans un de ces dossiers ? Absolu, sans composant « . » ni « .. », strictement sous un
+/// dossier (pas lui-meme), compare composant par composant sans la casse (Windows). Le chemin tel qu'il est donne, pas
+/// resolu : un plugin pose en lien dans un dossier VST 3 (que le scan du compagnon liste) reste accepte, et le dossier
+/// VST 3 de l'utilisateur lui est de toute facon ouvert en ecriture.
+pub fn inside_roots(p: &Path, roots: &[PathBuf]) -> bool {
+    use std::path::Component;
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
+        return false;
+    }
+    let key = |c: Component| c.as_os_str().to_string_lossy().to_lowercase();
+    let pc: Vec<String> = p.components().map(key).collect();
+    roots.iter().any(|r| {
+        let rc: Vec<String> = r.components().map(key).collect();
+        r.is_absolute() && pc.len() > rc.len() && pc[..rc.len()] == rc[..]
+    })
+}
+
 /// (relecture F8) Le canal du protocole est la (sans lui, l'enfant ne charge rien : personne ne l'entendrait).
 fn has_proto() -> bool {
     PROTO.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -238,6 +273,10 @@ pub fn scan_main(module: &Path) -> i32 {
     safe_dll_search();
     private_stdout();
     if !has_proto() {
+        return 2;
+    }
+    if !module_allowed(module) {
+        out(json!({ "ok": false, "error": OUTSIDE_WIN }));
         return 2;
     }
     match Module::load(module) {
@@ -537,6 +576,9 @@ fn run(a: HostArgs) -> Result<(), String> {
     ui::init();
     let cid = parse_cid(&a.cid).ok_or("--cid is 32 hex digits")?;
     let (rate, block) = (a.rate, a.block);
+    if !module_allowed(&a.module) || (!a.effect && !module_allowed(&a.link_bundle)) {
+        return Err(OUTSIDE_WIN.into());
+    }
 
     // ── le plugin ──
     let m = Module::load(&a.module)?;
@@ -1564,6 +1606,26 @@ mod tests {
     }
 
     /// (audit P2-8 h) La latence d'un rendu : 10 s au plus.
+    /// (audit P2-8 c) Un module hors des dossiers VST 3 est refuse.
+    #[test]
+    fn modules_only_from_the_vst3_folders() {
+        #[cfg(windows)]
+        let (roots, ok, bad) = (
+            vec![PathBuf::from(r"C:\Program Files\Common Files\VST3"), PathBuf::from(r"C:\Users\a\AppData\Local\Programs\Common\VST3")],
+            vec![r"C:\Program Files\Common Files\VST3\Diva(x64).vst3", r"c:\program files\common files\vst3\Arturia\Pigments.vst3", r"C:\Users\a\AppData\Local\Programs\Common\VST3\Uppwind Link.vst3"],
+            vec![r"C:\Program Files\Common Files\VST3", r"C:\Program Files\Common Files\VST3\..\evil.vst3", r"C:\Program Files\Common Files\VST3x\a.vst3", r"C:\Users\a\Downloads\a.vst3", r"VST3\a.vst3", r"\server\share\a.vst3"],
+        );
+        #[cfg(not(windows))]
+        let (roots, ok, bad) = (vec![PathBuf::from("/Library/Audio/Plug-Ins/VST3")], vec!["/Library/Audio/Plug-Ins/VST3/A.vst3"], vec!["/Library/Audio/Plug-Ins/VST3", "/Library/Audio/Plug-Ins/VST3/../x.vst3", "/tmp/a.vst3", "a.vst3"]);
+        for p in ok {
+            assert!(inside_roots(Path::new(p), &roots), "{p}");
+        }
+        for p in bad {
+            assert!(!inside_roots(Path::new(p), &roots), "{p}");
+        }
+        assert!(!inside_roots(Path::new(r"C:\x\a.vst3"), &[]), "no root: nothing is inside");
+    }
+
     #[test]
     fn render_latency_is_capped() {
         assert!(render_latency_ok(0, 48_000.0) && render_latency_ok(480_000, 48_000.0));

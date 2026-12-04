@@ -782,6 +782,13 @@ fn main() {
     #[cfg(any(windows, target_os = "macos"))]
     {
         let raw: Vec<String> = std::env::args().skip(1).collect();
+        // (3 dec., audit P2-8 c) Windows, version publiee : un enfant ne charge un module (ni nos plugins) que des dossiers
+        // VST 3 que le scan parcourt (host::vst3_dirs) ; ailleurs, il le refuse par son canal, comme uppwind-link-host
+        // sur Mac (mac::OUTSIDE). Une version de developpement charge ce qu'on lui donne (les essais).
+        #[cfg(windows)]
+        if matches!(raw.first().map(|s| s.as_str()), Some("--plug-scan" | "--plug-host")) && !uwl_vst3host::dev_build() {
+            uwl_vst3host::child::only_from(host::vst3_dirs());
+        }
         match raw.first().map(|s| s.as_str()) {
             Some("--plug-scan") if raw.len() == 2 => std::process::exit(uwl_vst3host::child::scan_main(std::path::Path::new(&raw[1]))),
             Some("--plug-host") => std::process::exit(match uwl_vst3host::child::HostArgs::parse(&raw[1..]) {
