@@ -1396,7 +1396,7 @@ impl<'a> Conn<'a> {
         }
         let pos = u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
         let frames = u16::from_le_bytes([b[16], b[17]]) as usize;
-        if frames == 0 || frames > FX_MAX_FRAMES || b.len() != FX_HEADER + frames * 8 {
+        if frames == 0 || frames > FX_MAX_FRAMES || b.len() != FX_HEADER + frames * 8 || !fx_pos_ok(pos) {
             return false;
         }
         let Some(s) = self.fx.iter_mut().find(|s| s.stream == k) else { return false };
@@ -1427,7 +1427,7 @@ impl<'a> Conn<'a> {
         for (si, s) in self.fx.iter_mut().enumerate() {
             for _ in 0..64 {
                 let Ok(o) = s.rx.try_recv() else { break };
-                if o.gen != s.gen || o.pos < 0 || o.data.is_empty() || o.data.len() % 2 != 0 {
+                if o.gen != s.gen || o.pos < 0 || !fx_out_ok(o.data.len()) {
                     continue;
                 }
                 s.seq = s.seq.wrapping_add(1);
@@ -2226,6 +2226,17 @@ mod tests {
     use tungstenite::http::Request as HttpRequest;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// (audit P2-8 g) Les bornes des paquets d'effet en direct.
+    #[test]
+    fn live_fx_positions_and_outputs_are_bounded() {
+        assert!(fx_pos_ok(0) && fx_pos_ok(48_000 * 3600 * 24) && fx_pos_ok(1 << 53));
+        assert!(!fx_pos_ok((1 << 53) + 1) && !fx_pos_ok(u64::MAX));
+        #[cfg(any(windows, target_os = "macos"))]
+        assert_eq!(1u64 << 53, crate::host::FRAME_MAX as u64, "the same bound as the song anchors");
+        assert!(fx_out_ok(2) && fx_out_ok(2 * FX_MAX_FRAMES));
+        assert!(!fx_out_ok(0) && !fx_out_ok(3) && !fx_out_ok(2 * FX_MAX_FRAMES + 2));
+    }
 
     /// (audit P2-8 b) 100 refus de suite : 10 lignes, puis une ligne de resume a la minute suivante ; les deux portes
     /// ont chacune leur compteur.
@@ -3287,6 +3298,18 @@ pub const FX_STREAMS: u8 = 8;
 /// Les trames d'un paquet du studio, au plus (le paquet entier : 4 Ko, sous MAX_TEXT_MESSAGE).
 pub const FX_MAX_FRAMES: usize = 512;
 const FX_HEADER: usize = 20;
+
+/// (pure, 3 dec., audit P2-8 g) La trame d'un paquet du studio : au plus `host::FRAME_MAX` (2^53), la borne deja
+/// posee aux ancres du morceau (`tempo`) ; au-dela, le paquet est faux (la connexion se ferme).
+fn fx_pos_ok(pos: u64) -> bool {
+    pos <= 1u64 << 53
+}
+
+/// (pure, 3 dec., audit P2-8 g) La sortie d'un enfant pour un paquet : son live_loop rend exactement les trames recues
+/// (un paquet du studio : FX_MAX_FRAMES au plus), stereo, donc 2 * FX_MAX_FRAMES nombres au plus. Plus : ignoree.
+fn fx_out_ok(samples: usize) -> bool {
+    samples > 0 && samples % 2 == 0 && samples <= 2 * FX_MAX_FRAMES
+}
 /// Les paquets sortis de l'effet en attente d'envoi (5 ms chacun).
 const FX_OUT_QUEUE: usize = 256;
 /// L'avance qu'un flux peut prendre sur le temps reel, en secondes de son.
