@@ -212,8 +212,10 @@ fn close_editors() {
 
 /// Les processus des plugins (et du scan) meurent avec le compagnon, meme s'il est tue ou plante : un Job object
 /// « KILL_ON_JOB_CLOSE » (sa poignee n'est jamais fermee : elle part avec le compagnon, et ses enfants avec elle).
+/// (3 dec., audit P2-8 f) Un Job object qui n'a pas pu etre cree le dit une fois au journal (les enfants tournent alors
+/// sans lui, comme avant) ; un enfant qui ne peut pas y entrer → Err : l'appelant l'arrete et la demande echoue.
 #[cfg(windows)]
-fn tie_to_companion(child: &Child) {
+fn tie_to_companion(child: &Child) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
@@ -222,27 +224,35 @@ fn tie_to_companion(child: &Child) {
     };
     static JOB: OnceLock<usize> = OnceLock::new();
     let j = *JOB.get_or_init(|| unsafe {
-        let Ok(h) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else { return 0 };
+        let Ok(h) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else {
+            crate::log("plugin host: could not create the job object that ties plugin processes to the companion: they may outlive it");
+            return 0;
+        };
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         // (2e relecture) SILENT_BREAKAWAY_OK : ce qu'un plugin lance lui-meme (un navigateur, un gestionnaire de licences)
         // n'entre pas dans le Job object, et survit au compagnon
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
         let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
         if SetInformationJobObject(h, JobObjectExtendedLimitInformation, &info as *const _ as *const core::ffi::c_void, size).is_err() {
+            crate::log("plugin host: could not set up the job object that ties plugin processes to the companion: they may outlive it");
             return 0;
         }
         h.0 as usize
     });
     if j != 0 {
         unsafe {
-            if AssignProcessToJobObject(HANDLE(j as *mut core::ffi::c_void), HANDLE(child.as_raw_handle())).is_err() {
-                crate::log("plugin host: could not tie a plugin process to the companion");
+            if let Err(e) = AssignProcessToJobObject(HANDLE(j as *mut core::ffi::c_void), HANDLE(child.as_raw_handle())) {
+                crate::log(&format!("plugin host: could not tie a plugin process to the companion ({e}): it is stopped"));
+                return Err("the plugin process could not be tied to Uppwind Link: it was stopped".into());
             }
         }
     }
+    Ok(())
 }
 #[cfg(not(windows))]
-fn tie_to_companion(_child: &Child) {}
+fn tie_to_companion(_child: &Child) -> Result<(), String> {
+    Ok(())
+}
 
 /// Une erreur pour le studio, sans chemin de fichier (celui d'un module de %LOCALAPPDATA% porte le nom de la session
 /// Windows) : chaque « X:\… » devient « (path) », jusqu'au « : » suivant, a une guillemet ou a la fin. (20 nov.,
@@ -305,6 +315,33 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
+/// Les dossiers VST 3 que le scan parcourt sous Windows : `Common Files\VST3`, puis
+/// `%LOCALAPPDATA%\Programs\Common\VST3`. (3 dec., audit P2-8 c) Aussi les seuls d'ou un enfant (--plug-scan,
+/// --plug-host) charge un module, dans une version publiee (main.rs, uwl_vst3host::child::only_from) : pris aux
+/// dossiers connus de Windows (FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon), pas aux variables
+/// CommonProgramFiles / LOCALAPPDATA, que choisit qui lance le processus.
+#[cfg(windows)]
+pub fn vst3_dirs() -> Vec<PathBuf> {
+    use windows::Win32::UI::Shell::{FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon};
+    [FOLDERID_ProgramFilesCommon, FOLDERID_UserProgramFilesCommon].iter().filter_map(known_folder).map(|d| d.join("VST3")).collect()
+}
+
+/// Un dossier connu de Windows (SHGetKnownFolderPath), absolu, ou None. Qu'il existe ou non (KF_FLAG_DONT_VERIFY) :
+/// le dossier VST 3 de l'utilisateur (%LOCALAPPDATA%\Programs\Common) n'existe souvent pas encore, et un plugin
+/// installe plus tard doit s'y charger sans redemarrer le compagnon, comme avant.
+#[cfg(windows)]
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
+    // SAFETY : la chaine rendue par Windows est lue puis liberee par CoTaskMemFree, une fois
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
+        let s = p.to_string();
+        CoTaskMemFree(Some(p.0 as *const _));
+        Some(PathBuf::from(s.ok()?)).filter(|p| p.is_absolute())
+    }
+}
+
 /// Au demarrage du serveur (main.rs), Windows et (20 nov.) macOS : le fichier d'etat que lisent nos plugins (les enfants
 /// le passent aux leurs), les dossiers.
 pub fn configure(state_file: PathBuf) {
@@ -314,11 +351,7 @@ pub fn configure(state_file: PathBuf) {
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
         let Some(local) = local else { return };
         let data = local.join(crate::install::APP_DIR);
-        let mut dirs = Vec::new();
-        if let Some(pf) = std::env::var_os("CommonProgramFiles").map(PathBuf::from) {
-            dirs.push(pf.join("VST3"));
-        }
-        dirs.push(local.join("Programs").join("Common").join("VST3"));
+        let dirs = vst3_dirs();
         let link_bundle = dirs.first().map(|d| d.join("Uppwind Link.vst3")).unwrap_or_default();
         (data, dirs, link_bundle)
     };
@@ -351,14 +384,22 @@ pub fn configure(state_file: PathBuf) {
             && std::process::Command::new(&h).arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim() == env!("CARGO_PKG_VERSION"))
                 .unwrap_or(false);
+        // (3 dec., audit P2-8 d) une version publiee ne retombe jamais sur le compagnon lui-meme (il tient les autorisations
+        // d'enregistrement de l'ecran et d'Accessibilite) : sans le bon helper, rien n'est heberge
         if same {
             h
         } else if h.is_file() {
             crate::log(&format!("plugin host: {} is not version {}: install Uppwind Link again (its .dmg), so that plugins load", crate::install::HOST_HELPER, env!("CARGO_PKG_VERSION")));
+            if !uwl_vst3host::dev_build() {
+                return;
+            }
+            exe
+        } else if uwl_vst3host::dev_build() {
+            crate::log("plugin host: uppwind-link-host is not next to the companion: plugins load in the companion's own program (development build)");
             exe
         } else {
-            crate::log("plugin host: uppwind-link-host is not next to the companion: plugins load in the companion's own program (fine for a build from source; a signed release cannot load other makers' plugins that way)");
-            exe
+            crate::log("plugin host: uppwind-link-host is not next to the companion: plugins are not hosted (install Uppwind Link from its .dmg)");
+            return;
         }
     };
     // (23 nov., 0.4.15) ceux d'un compagnon parti d'un coup (tue, plante) : seulement les vieux (un compagnon d'essai peut
@@ -386,10 +427,12 @@ fn mac_data_dir(home: &Path, state_parent: &Path) -> PathBuf {
         let _ = std::fs::remove_file(home.join("vst3-scan.json"));
         // (24 nov., relecture) les rendus laisses dans ~/jobs par une 0.4.13 ou 0.4.14 arretee brutalement (lisibles par
         // les autres comptes) : effaces, puis le dossier s'il est vide
+        // (3 dec., audit P2-8 i) seulement les noms exacts du compagnon (job-<pid>-<n>.in|.out, render_paths) : un
+        // « job-123.out » de la personne reste
         if let Ok(rd) = std::fs::read_dir(home.join("jobs")) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if n.starts_with("job-") && (n.ends_with(".in") || n.ends_with(".out")) && e.file_type().is_ok_and(|t| t.is_file()) {
+                if is_job_file_name(&n) && e.file_type().is_ok_and(|t| t.is_file()) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -413,6 +456,15 @@ fn data_dir_for(home: &Path, state_parent: &Path) -> PathBuf {
     } else {
         state_parent.to_path_buf()
     }
+}
+
+/// (pure, 3 dec., audit P2-8 i) Un nom de fichier de rendu du compagnon : `job-<pid>-<n>.in` ou `.out` (render_paths),
+/// des chiffres seulement (10 au plus chacun), rien d'autre.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_job_file_name(n: &str) -> bool {
+    let Some(stem) = n.strip_prefix("job-").and_then(|r| r.strip_suffix(".in").or_else(|| r.strip_suffix(".out"))) else { return false };
+    let digits = |x: &str| !x.is_empty() && x.len() <= 10 && x.bytes().all(|b| b.is_ascii_digit());
+    matches!(stem.split_once('-'), Some((pid, k)) if digits(pid) && digits(k))
 }
 
 pub fn available() -> bool {
@@ -659,7 +711,11 @@ fn scan_one(c: &Cfg, p: &Path) -> Result<Vec<Value>, String> {
     proto_stdout(&mut cmd);
     hidden(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("cannot start the scan ({e})"))?;
-    tie_to_companion(&child);
+    if let Err(e) = tie_to_companion(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
     let stdout = match proto_of(&mut child) {
         Ok(s) => s,
         Err(e) => {
@@ -1072,7 +1128,11 @@ fn add(plugin: &str, state: Option<&str>, rate: Option<u32>) -> Result<Value, St
     }
     hidden(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("cannot start the plugin host ({e})"))?;
-    tie_to_companion(&child);
+    if let Err(e) = tie_to_companion(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
     let stdout = match proto_of(&mut child) {
         Ok(s) => s,
         Err(e) => {
@@ -1637,6 +1697,31 @@ mod f8_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (audit P2-8 c) Les dossiers VST 3 viennent des dossiers connus de Windows : les memes que d'habitude.
+    #[cfg(windows)]
+    #[test]
+    fn the_vst3_folders_are_windows_known_folders() {
+        let d = vst3_dirs();
+        assert_eq!(d.len(), 2, "{d:?}");
+        let common = std::env::var_os("CommonProgramFiles").map(PathBuf::from).unwrap().join("VST3");
+        assert_eq!(d[0].to_string_lossy().to_lowercase(), common.to_string_lossy().to_lowercase());
+        assert!(d[1].to_string_lossy().to_lowercase().ends_with(r"\appdata\local\programs\common\vst3"), "{d:?}");
+    }
+
+    /// (audit P2-8 i) Le menage de ~/jobs (macOS) n'efface que les noms de rendu du compagnon.
+    #[test]
+    fn only_the_companions_render_files_are_swept() {
+        for ok in ["job-123-1.in", "job-123-1.out", "job-4294967295-99.out"] {
+            assert!(is_job_file_name(ok), "{ok}");
+        }
+        for bad in ["job-123.out", "job-123.in", "job--1.in", "job-1-.out", "job-a-1.in", "job-1-1.wav", "job-1-1.out.bak", "Job-1-1.in", "job-12345678901-1.in", "job-1-1-1.in", "x-job-1-1.in"] {
+            assert!(!is_job_file_name(bad), "{bad}");
+        }
+        // le meme format que render_paths
+        let p = std::process::id();
+        assert!(is_job_file_name(&format!("job-{p}-7.in")) && is_job_file_name(&format!("job-{p}-7.out")));
+    }
 
     /// (24 nov., audit M6) le compagnon installe range les donnees de l'hote hors du dossier personnel ; un essai, a cote
     /// de son fichier d'etat

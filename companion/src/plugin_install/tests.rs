@@ -482,3 +482,13 @@ fn modes_and_a_folder_one_cannot_write() {
     std::fs::set_permissions(&ro.vst3, std::fs::Permissions::from_mode(0o755)).unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// (3 dec., audit P2-5) La compilation du Store refuse `--plugins-elevated` sans rien lancer.
+#[cfg(feature = "store")]
+#[test]
+fn the_store_build_refuses_the_elevated_copy() {
+    for op in ["install", "uninstall"] {
+        let raw = vec![elevate::FLAG.to_string(), op.to_string()];
+        assert_eq!(early(&raw), Some(elevate::USAGE), "{op}");
+    }
+}

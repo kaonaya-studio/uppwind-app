@@ -148,23 +148,57 @@ fn cut(s: &str) -> String {
     s.chars().take(120).collect()
 }
 
-/// (24 nov., audit F3) Les refus d'une poignee de main dans le journal : 10 par minute au plus, puis leur nombre (une page
-/// web qui boucle sur new WebSocket remplissait le journal sans fin).
-fn log_refused(msg: &str) {
-    static W: std::sync::Mutex<(Option<Instant>, u32, u64)> = std::sync::Mutex::new((None, 0, 0));
-    let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
-    if w.0.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
-        if w.2 > 0 {
-            crate::log(&format!("({} more refused connections in the last minute, not written)", w.2));
+/// (24 nov., audit F3) Les refus dans le journal : 10 par minute au plus, puis leur nombre (une page web qui boucle sur
+/// new WebSocket remplissait le journal sans fin). (3 dec., audit P2-8 b) Un compteur par porte : celui du studio
+/// (`log_refused`) et celui des plugins (`log_plugin_refused`), pour que l'un n'etouffe pas l'autre.
+pub(crate) struct RefusedLog {
+    /// (debut de la minute, lignes ecrites, refus tus)
+    w: std::sync::Mutex<(Option<Instant>, u32, u64)>,
+    /// ce que compte la ligne de resume
+    what: &'static str,
+}
+
+impl RefusedLog {
+    pub(crate) const LINES_PER_MINUTE: u32 = 10;
+
+    const fn new(what: &'static str) -> Self {
+        RefusedLog { w: std::sync::Mutex::new((None, 0, 0)), what }
+    }
+
+    fn log(&self, msg: &str) {
+        self.log_at(msg, Instant::now(), &mut |l| crate::log(l));
+    }
+
+    /// `log`, a l'instant `now`, les lignes passees a `out` (les essais).
+    fn log_at(&self, msg: &str, now: Instant, out: &mut dyn FnMut(&str)) {
+        let mut w = self.w.lock().unwrap_or_else(|e| e.into_inner());
+        if w.0.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(60)) {
+            if w.2 > 0 {
+                out(&format!("({} more {} in the last minute, not written)", w.2, self.what));
+            }
+            *w = (Some(now), 0, 0);
         }
-        *w = (Some(Instant::now()), 0, 0);
+        if w.1 < Self::LINES_PER_MINUTE {
+            w.1 += 1;
+            out(msg);
+        } else {
+            w.2 += 1;
+        }
     }
-    if w.1 < 10 {
-        w.1 += 1;
-        crate::log(msg);
-    } else {
-        w.2 += 1;
-    }
+}
+
+static STUDIO_REFUSED: RefusedLog = RefusedLog::new("refused connections");
+static PLUGIN_REFUSED: RefusedLog = RefusedLog::new("refused plugin link connections");
+
+/// Un refus du port du studio, au journal (10 lignes par minute au plus).
+fn log_refused(msg: &str) {
+    STUDIO_REFUSED.log(msg);
+}
+
+/// (3 dec., audit P2-8 b) Un refus du port des plugins (plugin_link), au journal : 10 lignes par minute au plus, compte
+/// a part de celui du studio. N'importe quel compte de l'ordinateur peut s'y connecter.
+pub(crate) fn log_plugin_refused(msg: &str) {
+    PLUGIN_REFUSED.log(msg);
 }
 
 /// La fenetre suivie : son fil de capture et la cadence.
@@ -1362,7 +1396,7 @@ impl<'a> Conn<'a> {
         }
         let pos = u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
         let frames = u16::from_le_bytes([b[16], b[17]]) as usize;
-        if frames == 0 || frames > FX_MAX_FRAMES || b.len() != FX_HEADER + frames * 8 {
+        if frames == 0 || frames > FX_MAX_FRAMES || b.len() != FX_HEADER + frames * 8 || !fx_pos_ok(pos) {
             return false;
         }
         let Some(s) = self.fx.iter_mut().find(|s| s.stream == k) else { return false };
@@ -1393,7 +1427,7 @@ impl<'a> Conn<'a> {
         for (si, s) in self.fx.iter_mut().enumerate() {
             for _ in 0..64 {
                 let Ok(o) = s.rx.try_recv() else { break };
-                if o.gen != s.gen || o.pos < 0 || o.data.is_empty() || o.data.len() % 2 != 0 {
+                if o.gen != s.gen || o.pos < 0 || !fx_out_ok(o.data.len()) {
                     continue;
                 }
                 s.seq = s.seq.wrapping_add(1);
@@ -2192,6 +2226,40 @@ mod tests {
     use tungstenite::http::Request as HttpRequest;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// (audit P2-8 g) Les bornes des paquets d'effet en direct.
+    #[test]
+    fn live_fx_positions_and_outputs_are_bounded() {
+        assert!(fx_pos_ok(0) && fx_pos_ok(48_000 * 3600 * 24) && fx_pos_ok(1 << 53));
+        assert!(!fx_pos_ok((1 << 53) + 1) && !fx_pos_ok(u64::MAX));
+        #[cfg(any(windows, target_os = "macos"))]
+        assert_eq!(1u64 << 53, crate::host::FRAME_MAX as u64, "the same bound as the song anchors");
+        assert!(fx_out_ok(2) && fx_out_ok(2 * FX_MAX_FRAMES));
+        assert!(!fx_out_ok(0) && !fx_out_ok(3) && !fx_out_ok(2 * FX_MAX_FRAMES + 2));
+    }
+
+    /// (audit P2-8 b) 100 refus de suite : 10 lignes, puis une ligne de resume a la minute suivante ; les deux portes
+    /// ont chacune leur compteur.
+    #[test]
+    fn refusals_write_at_most_ten_lines_a_minute_per_door() {
+        let studio = RefusedLog::new("refused connections");
+        let plugins = RefusedLog::new("refused plugin link connections");
+        let t0 = Instant::now();
+        let mut lines: Vec<String> = Vec::new();
+        for i in 0..100 {
+            studio.log_at(&format!("REFUSED {i}"), t0 + Duration::from_millis(i), &mut |l| lines.push(l.to_string()));
+        }
+        assert_eq!(lines.len(), 10, "{lines:?}");
+        // l'autre porte n'est pas etouffee par la premiere
+        let mut other: Vec<String> = Vec::new();
+        plugins.log_at("plugin link REFUSED x", t0, &mut |l| other.push(l.to_string()));
+        assert_eq!(other, ["plugin link REFUSED x"]);
+        // la minute d'apres : le resume, puis la ligne
+        studio.log_at("REFUSED again", t0 + Duration::from_secs(61), &mut |l| lines.push(l.to_string()));
+        assert_eq!(lines.len(), 12, "{lines:?}");
+        assert_eq!(lines[10], "(90 more refused connections in the last minute, not written)");
+        assert_eq!(lines[11], "REFUSED again");
+    }
 
     fn server() -> u16 {
         server_mode(true)
@@ -3230,6 +3298,18 @@ pub const FX_STREAMS: u8 = 8;
 /// Les trames d'un paquet du studio, au plus (le paquet entier : 4 Ko, sous MAX_TEXT_MESSAGE).
 pub const FX_MAX_FRAMES: usize = 512;
 const FX_HEADER: usize = 20;
+
+/// (pure, 3 dec., audit P2-8 g) La trame d'un paquet du studio : au plus `host::FRAME_MAX` (2^53), la borne deja
+/// posee aux ancres du morceau (`tempo`) ; au-dela, le paquet est faux (la connexion se ferme).
+fn fx_pos_ok(pos: u64) -> bool {
+    pos <= 1u64 << 53
+}
+
+/// (pure, 3 dec., audit P2-8 g) La sortie d'un enfant pour un paquet : son live_loop rend exactement les trames recues
+/// (un paquet du studio : FX_MAX_FRAMES au plus), stereo, donc 2 * FX_MAX_FRAMES nombres au plus. Plus : ignoree.
+fn fx_out_ok(samples: usize) -> bool {
+    samples > 0 && samples % 2 == 0 && samples <= 2 * FX_MAX_FRAMES
+}
 /// Les paquets sortis de l'effet en attente d'envoi (5 ms chacun).
 const FX_OUT_QUEUE: usize = 256;
 /// L'avance qu'un flux peut prendre sur le temps reel, en secondes de son.

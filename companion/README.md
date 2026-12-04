@@ -111,7 +111,7 @@ uppwind-companion.exe --tone [--seconds N]         play a test tone (sine and cl
 uppwind-companion.exe --setup [--apply] [--remove] [--json] [--daw ableton|fl|all] [--fl-settings] [--skip-plugins]
 ```
 
-Environment variables for diagnostics: `UWC_TRACE=1` (each capture and its decision in the log), `UWC_MOUSE=send` (mouse messages by SendMessage), `UWC_DPI=logical` (convert pointer coordinates for DPI-unaware plugins), `UWC_LOOPBACK=…` (the format asked from Windows for the audio capture), `UWC_DWM_DUMP=<folder>` (writes captured DWM surfaces there: never set it on a machine whose plugin windows you would not share).
+Environment variables for diagnostics: `UWC_TRACE=1` (each capture and its decision in the log), `UWC_MOUSE=send` (mouse messages by SendMessage), `UWC_DPI=logical` (convert pointer coordinates for DPI-unaware plugins), `UWC_LOOPBACK=…` (the format asked from Windows for the audio capture), `UWC_DWM_DUMP=<folder>` (writes captured DWM surfaces there: never set it on a machine whose plugin windows you would not share). `UWC_DWM_DUMP` and `UWLINK_DEV_FILE` (another state file for Live's script channel) are read only by development builds (debug, or built with `UWL_DEV_BUILD=1`), like the `UWL_HOST_*` variables: a published companion ignores them.
 
 ## `--setup`
 

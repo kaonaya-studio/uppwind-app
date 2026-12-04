@@ -69,6 +69,43 @@ pub(crate) fn out(v: Value) {
     }
 }
 
+/// (3 dec., audit P2-8 c) Les dossiers d'ou un module peut etre charge (`only_from`, pose par le compagnon publie sous
+/// Windows : les dossiers VST 3 que son scan parcourt). None : aucune restriction (une version de developpement, les
+/// hotes d'essai) ; une liste vide (aucun dossier trouve) : rien n'est charge.
+static MODULE_ROOTS: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// Le refus d'un module hors des dossiers VST 3 (Windows ; macOS : uppwind-link-host, mac::OUTSIDE).
+pub const OUTSIDE_WIN: &str = r"this plugin is not in the VST3 folders (Common Files\VST3, %LOCALAPPDATA%\Programs\Common\VST3)";
+
+/// (audit P2-8 c) N'accepter un module (et le bundle de nos plugins) que dans ces dossiers.
+pub fn only_from(roots: Vec<PathBuf>) {
+    *MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(roots);
+}
+
+fn module_allowed(p: &Path) -> bool {
+    match &*MODULE_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) {
+        None => true,
+        Some(roots) => inside_roots(p, roots),
+    }
+}
+
+/// (pure, audit P2-8 c) `p` est-il dans un de ces dossiers ? Absolu, sans composant « . » ni « .. », strictement sous un
+/// dossier (pas lui-meme), compare composant par composant sans la casse (Windows). Le chemin tel qu'il est donne, pas
+/// resolu : un plugin pose en lien dans un dossier VST 3 (que le scan du compagnon liste) reste accepte, et le dossier
+/// VST 3 de l'utilisateur lui est de toute facon ouvert en ecriture.
+pub fn inside_roots(p: &Path, roots: &[PathBuf]) -> bool {
+    use std::path::Component;
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
+        return false;
+    }
+    let key = |c: Component| c.as_os_str().to_string_lossy().to_lowercase();
+    let pc: Vec<String> = p.components().map(key).collect();
+    roots.iter().any(|r| {
+        let rc: Vec<String> = r.components().map(key).collect();
+        r.is_absolute() && pc.len() > rc.len() && pc[..rc.len()] == rc[..]
+    })
+}
+
 /// (relecture F8) Le canal du protocole est la (sans lui, l'enfant ne charge rien : personne ne l'entendrait).
 fn has_proto() -> bool {
     PROTO.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -137,11 +174,23 @@ fn parse_cid(s: &str) -> Option<TUID> {
     Some(t)
 }
 
-// ── L'etat sur disque : « UWS1 », le composant, le controleur ───────────────────────────────────────────────────
+// ── L'etat sur disque : « UWS2 », la classe, le composant, le controleur ────────────────────────────────────────
+//
+// (3 dec., audit P2-8 a) « UWS2 » + les 16 octets de l'identifiant de classe du plugin qui l'a ecrit + la suite comme
+// « UWS1 » (la longueur et les octets du composant, puis ceux du controleur, ou u32::MAX). La classe est sous
+// l'empreinte (le nom du fichier) : un etat ecrit par un plugin n'est jamais donne a un autre. Les fichiers « UWS1 »
+// d'avant (sans classe) sont encore lus, et reecrits en « UWS2 » au prochain enregistrement : les reglages deja
+// enregistres ne sont pas perdus, mais un fichier UWS1 n'est lie a aucune classe (choix B, en attendant la decision de
+// Lucas : les refuser ferait perdre une fois tous les reglages enregistres avant cette version).
 
-pub fn pack_state(comp: &[u8], ctrl: Option<&[u8]>) -> Vec<u8> {
-    let mut v = Vec::with_capacity(12 + comp.len() + ctrl.map(|c| c.len()).unwrap_or(0));
-    v.extend_from_slice(b"UWS1");
+fn cid_bytes(cid: &TUID) -> [u8; 16] {
+    cid.map(|b| b as u8)
+}
+
+pub fn pack_state(cid: &TUID, comp: &[u8], ctrl: Option<&[u8]>) -> Vec<u8> {
+    let mut v = Vec::with_capacity(28 + comp.len() + ctrl.map(|c| c.len()).unwrap_or(0));
+    v.extend_from_slice(b"UWS2");
+    v.extend_from_slice(&cid_bytes(cid));
     v.extend_from_slice(&(comp.len() as u32).to_le_bytes());
     v.extend_from_slice(comp);
     match ctrl {
@@ -154,15 +203,33 @@ pub fn pack_state(comp: &[u8], ctrl: Option<&[u8]>) -> Vec<u8> {
     v
 }
 
-pub fn unpack_state(b: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
-    if b.len() < 12 || &b[..4] != b"UWS1" {
+/// Un etat lu : la classe qui l'a ecrit (None : un fichier « UWS1 », d'avant), le composant, le controleur.
+pub type State = (Option<[u8; 16]>, Vec<u8>, Option<Vec<u8>>);
+
+pub fn unpack_state(b: &[u8]) -> Option<State> {
+    let (cid, body) = match b.get(..4)? {
+        b"UWS2" => (Some(b.get(4..20)?.try_into().ok()?), &b[20..]),
+        b"UWS1" => (None, &b[4..]),
+        _ => return None,
+    };
+    if body.len() < 8 {
         return None;
     }
-    let n = u32::from_le_bytes(b[4..8].try_into().ok()?) as usize;
-    let comp = b.get(8..8 + n)?.to_vec();
-    let at = 8 + n;
-    let m = u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?);
-    let ctrl = if m == u32::MAX { None } else { Some(b.get(at + 4..at + 4 + m as usize)?.to_vec()) };
+    let n = u32::from_le_bytes(body[..4].try_into().ok()?) as usize;
+    let comp = body.get(4..4usize.checked_add(n)?)?.to_vec();
+    let at = 4 + n;
+    let m = u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?);
+    let ctrl = if m == u32::MAX { None } else { Some(body.get(at + 4..(at + 4).checked_add(m as usize)?)?.to_vec()) };
+    Some((cid, comp, ctrl))
+}
+
+/// (pure, audit P2-8 a) L'etat lu dans un fichier est-il pour la classe `cid` ? Un « UWS2 » d'une autre classe : non
+/// (comme un fichier abime). Un « UWS1 » : oui (voir plus haut).
+pub fn state_for(b: &[u8], cid: &TUID) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let (from, comp, ctrl) = unpack_state(b)?;
+    if from.is_some_and(|f| f != cid_bytes(cid)) {
+        return None;
+    }
     Some((comp, ctrl))
 }
 
@@ -210,6 +277,10 @@ pub fn scan_main(module: &Path) -> i32 {
     if !has_proto() {
         return 2;
     }
+    if !module_allowed(module) {
+        out(json!({ "ok": false, "error": OUTSIDE_WIN }));
+        return 2;
+    }
     match Module::load(module) {
         Ok(m) => {
             let list: Vec<Value> = classes(&m)
@@ -230,11 +301,17 @@ pub fn scan_main(module: &Path) -> i32 {
 
 /// (23 nov., 0.4.14, relecture « l'ordre de recherche des DLL ») Windows : le dossier courant retire de la recherche des
 /// DLL (SetDllDirectoryW("")) avant de charger un module ; ses propres DLL restent cherchees d'abord dans son dossier.
+/// (3 dec., audit P2-8 c) Et la recherche par defaut de ce processus reduite a System32 et aux dossiers ajoutes
+/// (SetDefaultDllDirectories) : le dossier de l'exe du compagnon (Telechargements, pour une copie telechargee) n'est
+/// plus jamais cherche pour une DLL demandee par son nom. Module::load ajoute le dossier de chaque module charge
+/// (AddDllDirectory) : les DLL d'un plugin sont toujours trouvees a cote de lui.
 pub fn safe_dll_search() {
     #[cfg(windows)]
     unsafe {
+        use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS};
         let empty = [0u16];
-        windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW(empty.as_ptr());
+        SetDllDirectoryW(empty.as_ptr());
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
     }
 }
 
@@ -507,6 +584,9 @@ fn run(a: HostArgs) -> Result<(), String> {
     ui::init();
     let cid = parse_cid(&a.cid).ok_or("--cid is 32 hex digits")?;
     let (rate, block) = (a.rate, a.block);
+    if !module_allowed(&a.module) || (!a.effect && !module_allowed(&a.link_bundle)) {
+        return Err(OUTSIDE_WIN.into());
+    }
 
     // ── le plugin ──
     let m = Module::load(&a.module)?;
@@ -520,8 +600,9 @@ fn run(a: HostArgs) -> Result<(), String> {
             return Err("--state must be a state file of --states-dir".into());
         }
         // (20 nov., relecture) un fichier abime (une ecriture coupee d'avant) : le plugin s'ouvre avec ses reglages par
-        // defaut, et le dit ; jamais des octets qui ne sont pas les siens
-        let ok = std::fs::read(p).ok().filter(|b| sha256_hex(b) == name).and_then(|b| unpack_state(&b));
+        // defaut, et le dit ; jamais des octets qui ne sont pas les siens. (3 dec., audit P2-8 a) Un etat ecrit par une
+        // autre classe est traite de meme (state_for).
+        let ok = std::fs::read(p).ok().filter(|b| sha256_hex(b) == name).and_then(|b| state_for(&b, &cid));
         match ok {
             Some((c, k)) => inst.set_state(&c, k.as_deref())?,
             None => out(json!({ "event": "notice", "notice": "the saved settings of this plugin were damaged: it opens with its defaults" })),
@@ -761,7 +842,7 @@ fn run(a: HostArgs) -> Result<(), String> {
                 match v["cmd"].as_str().unwrap_or("") {
                     "save" => {
                         drop(q);
-                        save_cmd(&inst, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone());
+                        save_cmd(&inst, &cid, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone());
                     }
                     "mix" | "tempo" => {
                         drop(q);
@@ -804,7 +885,7 @@ fn run(a: HostArgs) -> Result<(), String> {
                 let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                 match v["cmd"].as_str().unwrap_or("") {
                     "quit" => break 'ui,
-                    "save" => save_cmd(&inst, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone()),
+                    "save" => save_cmd(&inst, &cid, &a.states_dir, &mut last_saved, &mut last_mark, opened, v["n"].clone()),
                     "editor" | "view" => {
                         let on = if v["cmd"] == "editor" { v["show"].as_bool().unwrap_or(false) } else { v["open"].as_bool().unwrap_or(false) };
                         if v["cmd"] == "editor" {
@@ -930,7 +1011,7 @@ fn run(a: HostArgs) -> Result<(), String> {
 }
 
 /// « save » : l'etat du plugin ecrit dans le dossier des etats (son empreinte pour nom), → {"event":"saved"}.
-fn save_cmd(inst: &Instance, states_dir: &Path, last_saved: &mut Option<(String, usize)>, last_mark: &mut u64, opened: u64, n: Value) {
+fn save_cmd(inst: &Instance, cid: &TUID, states_dir: &Path, last_saved: &mut Option<(String, usize)>, last_mark: &mut u64, opened: u64, n: Value) {
     // (19 nov.) l'etat de certains plugins change de quelques octets sans qu'on touche a rien (Diva) :
     // il n'est relu que si le plugin a dit un changement (un geste dans l'editeur, restartComponent)
     // depuis le dernier enregistrement — sinon une empreinte de plus toutes les 15 s (Kontakt : 160 Ko)
@@ -942,7 +1023,7 @@ fn save_cmd(inst: &Instance, states_dir: &Path, last_saved: &mut Option<(String,
     }
     match inst.get_state() {
         Ok((c, k)) => {
-            let blob = pack_state(&c, k.as_deref());
+            let blob = pack_state(cid, &c, k.as_deref());
             let sha = sha256_hex(&blob);
             let path = states_dir.join(format!("{sha}.bin"));
             let r = if std::fs::read(&path).map(|b| sha256_hex(&b) == sha).unwrap_or(false) { Ok(()) } else { write_state(states_dir, &path, &blob) };
@@ -1002,6 +1083,14 @@ pub struct RenderJob {
 /// Plafonds d'un rendu : 10 minutes d'entree (FREEZE_MAX_SECONDS du studio), 30 s de queue.
 pub const RENDER_MAX_SECONDS: f64 = 600.0;
 pub const RENDER_TAIL_MAX_SECONDS: f64 = 30.0;
+/// (3 dec., audit P2-8 h) La latence qu'un effet peut annoncer pour un rendu, au plus : au-dela, le rendu est refuse
+/// (la latence s'ajoute aux trames lues, sans autre borne).
+pub const RENDER_LATENCY_MAX_SECONDS: f64 = 10.0;
+
+/// (pure) La latence annoncee par l'effet est-elle acceptable pour un rendu a `rate` ?
+pub fn render_latency_ok(latency: u32, rate: f64) -> bool {
+    latency as f64 <= RENDER_LATENCY_MAX_SECONDS * rate
+}
 
 /// (23 nov., 0.4.14, relecture « les chemins in et out du rendu ne sont pas controles cote enfant ») Les fichiers d'un
 /// rendu sont ceux que le compagnon nomme (host.rs, job_paths) : dans le dossier jobs/ voisin de --states-dir,
@@ -1039,10 +1128,15 @@ pub fn render(inst: &mut Instance, job: &RenderJob) -> Result<(u64, u32, u64), S
     if bytes.len() != need {
         return Err(format!("input: {} bytes, {need} expected", bytes.len()));
     }
-    let input: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-    drop(bytes);
+    // (3 dec., audit P2-8 h) les echantillons sont lus dans `bytes` meme, sans copie en f32 a cote (10 minutes a 192 kHz :
+    // pres d'1 Go de moins)
+    let sample = |i: usize| f32::from_le_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]]);
     inst.stop();
     inst.start_mode(job.rate, BLOCK as i32, true)?;
+    if !render_latency_ok(inst.latency, job.rate) {
+        inst.stop();
+        return Err(format!("the effect announces a latency of {} frames, more than {RENDER_LATENCY_MAX_SECONDS} s: not rendered", inst.latency));
+    }
     let latency = inst.latency as u64;
     let plug_tail = unsafe { inst.processor.getTailSamples() } as u64;
     let max_tail = (RENDER_TAIL_MAX_SECONDS * job.rate) as u64;
@@ -1063,7 +1157,7 @@ pub fn render(inst: &mut Instance, job: &RenderJob) -> Result<(u64, u32, u64), S
         if let Some(b) = eng.main_in() {
             for i in 0..n {
                 let f = pos as usize + i;
-                let (l, r) = if f < job.frames as usize { (input[2 * f], input[2 * f + 1]) } else { (0.0, 0.0) };
+                let (l, r) = if f < job.frames as usize { (sample(2 * f), sample(2 * f + 1)) } else { (0.0, 0.0) };
                 if mono_in {
                     if let Some(c) = b.get_mut(0) {
                         c[i] = 0.5 * (l + r);
@@ -1105,11 +1199,17 @@ pub fn render(inst: &mut Instance, job: &RenderJob) -> Result<(u64, u32, u64), S
     let last = out_buf.chunks_exact(2).rposition(|c| c[0].abs() > 1e-5 || c[1].abs() > 1e-5).map(|i| i as u64 + 1).unwrap_or(0);
     let keep = last.max(job.frames).min((out_buf.len() / 2) as u64) as usize;
     out_buf.truncate(keep * 2);
-    let mut raw = Vec::with_capacity(out_buf.len() * 4);
-    for x in &out_buf {
-        raw.extend_from_slice(&x.to_le_bytes());
+    drop(bytes);
+    // (3 dec., audit P2-8 h) ecrit par un tampon, sans une copie entiere de la sortie en octets
+    {
+        use std::io::Write as _;
+        let f = std::fs::File::create(&job.output).map_err(|e| format!("output: {e}"))?;
+        let mut w = std::io::BufWriter::with_capacity(1 << 16, f);
+        for x in &out_buf {
+            w.write_all(&x.to_le_bytes()).map_err(|e| format!("output: {e}"))?;
+        }
+        w.flush().map_err(|e| format!("output: {e}"))?;
     }
-    std::fs::write(&job.output, raw).map_err(|e| format!("output: {e}"))?;
     Ok(((out_buf.len() / 2) as u64, latency as u32, tail))
 }
 
@@ -1513,14 +1613,75 @@ mod tests {
         assert!(!orphaned(0, 0));
     }
 
+    /// (audit P2-8 h) La latence d'un rendu : 10 s au plus.
+    /// (audit P2-8 c) Un module hors des dossiers VST 3 est refuse.
+    #[test]
+    fn modules_only_from_the_vst3_folders() {
+        #[cfg(windows)]
+        let (roots, ok, bad) = (
+            vec![PathBuf::from(r"C:\Program Files\Common Files\VST3"), PathBuf::from(r"C:\Users\a\AppData\Local\Programs\Common\VST3")],
+            vec![r"C:\Program Files\Common Files\VST3\Diva(x64).vst3", r"c:\program files\common files\vst3\Arturia\Pigments.vst3", r"C:\Users\a\AppData\Local\Programs\Common\VST3\Uppwind Link.vst3"],
+            vec![r"C:\Program Files\Common Files\VST3", r"C:\Program Files\Common Files\VST3\..\evil.vst3", r"C:\Program Files\Common Files\VST3x\a.vst3", r"C:\Users\a\Downloads\a.vst3", r"VST3\a.vst3", r"\server\share\a.vst3"],
+        );
+        #[cfg(not(windows))]
+        let (roots, ok, bad) = (vec![PathBuf::from("/Library/Audio/Plug-Ins/VST3")], vec!["/Library/Audio/Plug-Ins/VST3/A.vst3"], vec!["/Library/Audio/Plug-Ins/VST3", "/Library/Audio/Plug-Ins/VST3/../x.vst3", "/tmp/a.vst3", "a.vst3"]);
+        for p in ok {
+            assert!(inside_roots(Path::new(p), &roots), "{p}");
+        }
+        for p in bad {
+            assert!(!inside_roots(Path::new(p), &roots), "{p}");
+        }
+        assert!(!inside_roots(Path::new(r"C:\x\a.vst3"), &[]), "no root: nothing is inside");
+    }
+
+    #[test]
+    fn render_latency_is_capped() {
+        assert!(render_latency_ok(0, 48_000.0) && render_latency_ok(480_000, 48_000.0));
+        assert!(!render_latency_ok(480_001, 48_000.0) && !render_latency_ok(u32::MAX, 192_000.0));
+    }
+
     #[test]
     fn state_round_trip() {
-        let b = pack_state(b"abc", Some(b"xy"));
-        assert_eq!(unpack_state(&b), Some((b"abc".to_vec(), Some(b"xy".to_vec()))));
-        let b = pack_state(b"", None);
-        assert_eq!(unpack_state(&b), Some((Vec::new(), None)));
+        let a = parse_cid("000102030405060708090a0b0c0d0e0f").unwrap();
+        let ab: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let b = pack_state(&a, b"abc", Some(b"xy"));
+        assert_eq!(&b[..4], b"UWS2");
+        assert_eq!(unpack_state(&b), Some((Some(ab), b"abc".to_vec(), Some(b"xy".to_vec()))));
+        let b = pack_state(&a, b"", None);
+        assert_eq!(unpack_state(&b), Some((Some(ab), Vec::new(), None)));
         assert_eq!(unpack_state(b"UWS1\x05\0\0\0ab"), None);
         assert_eq!(unpack_state(b"nope"), None);
+        assert_eq!(unpack_state(b""), None);
+        // tronque : dans la classe, dans les longueurs, dans les octets
+        let full = pack_state(&a, b"abcdef", Some(b"xyz"));
+        for cut in 0..full.len() {
+            assert_eq!(unpack_state(&full[..cut]), None, "cut at {cut}");
+        }
+        // des longueurs enormes ne debordent pas
+        let mut huge = b"UWS2".to_vec();
+        huge.extend_from_slice(&ab);
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        huge.extend_from_slice(b"abcd");
+        assert_eq!(unpack_state(&huge), None);
+    }
+
+    /// (audit P2-8 a) Un etat n'est donne qu'a la classe qui l'a ecrit ; un « UWS1 » d'avant est encore lu (choix B).
+    #[test]
+    fn a_state_is_bound_to_its_class() {
+        let a = parse_cid("000102030405060708090a0b0c0d0e0f").unwrap();
+        let b = parse_cid("ff0102030405060708090a0b0c0d0e0f").unwrap();
+        let blob = pack_state(&a, b"settings", Some(b"ctrl"));
+        assert_eq!(state_for(&blob, &a), Some((b"settings".to_vec(), Some(b"ctrl".to_vec()))));
+        assert_eq!(state_for(&blob, &b), None, "another class");
+        assert_eq!(state_for(&blob[..blob.len() - 1], &a), None, "truncated");
+        // un fichier UWS1 d'une version d'avant : lu pour n'importe quelle classe
+        let mut old = b"UWS1".to_vec();
+        old.extend_from_slice(&3u32.to_le_bytes());
+        old.extend_from_slice(b"abc");
+        old.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(state_for(&old, &a), Some((b"abc".to_vec(), None)));
+        assert_eq!(state_for(&old, &b), Some((b"abc".to_vec(), None)));
+        assert_eq!(unpack_state(&old), Some((None, b"abc".to_vec(), None)));
     }
 
     #[test]
@@ -1572,7 +1733,7 @@ mod tests {
     fn state_written_whole() {
         let d = std::env::temp_dir().join(format!("uw-states-p{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let blob = pack_state(b"settings", None);
+        let blob = pack_state(&[0; 16], b"settings", None);
         let path = d.join(sha256_hex(&blob));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(&path, &blob[..3]).unwrap();

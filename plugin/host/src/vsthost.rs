@@ -342,9 +342,9 @@ impl Module {
     #[cfg(windows)]
     pub fn load(bundle: &Path) -> Result<Module, String> {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
+        use windows_sys::Win32::System::LibraryLoader::{AddDllDirectory, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS};
         let dll = dll_of_bundle(bundle);
-        // (23 nov., 0.4.14, relecture) un chemin absolu seulement : LOAD_WITH_ALTERED_SEARCH_PATH n'est defini que pour lui
+        // (23 nov., 0.4.14, relecture) un chemin absolu seulement (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR l'exige)
         if !dll.is_absolute() {
             return Err(format!("not an absolute path: {}", dll.display()));
         }
@@ -352,8 +352,16 @@ impl Module {
             return Err(format!("no plugin module at {}", dll.display()));
         }
         let wide: Vec<u16> = dll.as_os_str().encode_wide().chain(Some(0)).collect();
-        // (19 nov.) comme un DAW : les DLL dont le module depend sont cherchees d'abord dans SON dossier
-        let lib = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+        // (19 nov.) comme un DAW : les DLL dont le module depend sont cherchees d'abord dans SON dossier. (3 dec., audit
+        // P2-8 c) Son dossier, System32 et les dossiers ajoutes, rien d'autre (ni le dossier de l'exe, ni le dossier
+        // courant, ni PATH) ; son dossier est ajoute aussi pour ce qu'il chargera par son nom plus tard
+        // (child::safe_dll_search a reduit la recherche par defaut du processus)
+        if let Some(dir) = dll.parent() {
+            let d: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+            // (un echec n'empeche rien : le chargement ci-dessous cherche quand meme dans le dossier du module)
+            unsafe { AddDllDirectory(d.as_ptr()) };
+        }
+        let lib = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS) };
         if lib.is_null() {
             return Err(format!("LoadLibrary failed for {}", dll.display()));
         }

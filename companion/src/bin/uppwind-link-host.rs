@@ -35,24 +35,39 @@ fn main() {
         // le helper avec des arguments fixes) ; une variable d'environnement pouvait arriver par le compagnon lui-meme
         if raw.first().map(|s| s.as_str()) == Some(mac::DISCLAIMED_ARG) {
             raw.remove(0);
-        } else {
-            mac::disclaim();
+        } else if !mac::disclaim() {
+            // (3 dec., audit P2-8 d) une version publiee ne charge rien avec les autorisations du compagnon : l'erreur
+            // fatale, au format de ce qui etait demande, et rien n'est charge
+            let scan = raw.first().map(|s| s.as_str()) == Some("--plug-scan");
+            let v = if scan { serde_json::json!({ "ok": false, "error": mac::NOT_DISCLAIMED }) } else { serde_json::json!({ "event": "error", "error": mac::NOT_DISCLAIMED, "fatal": true }) };
+            println!("{v}");
+            std::process::exit(2);
         }
         let code = match raw.first().map(|s| s.as_str()) {
             Some("--plug-scan") if raw.len() == 2 => {
-                let p = std::path::Path::new(&raw[1]);
-                if !mac::module_ok(p) {
+                // (3 dec., audit P2-8 e) le chemin resolu, celui qui a ete controle, est celui qui est charge
+                let Some(p) = mac::module_path(std::path::Path::new(&raw[1])) else {
                     println!("{}", serde_json::json!({ "ok": false, "error": mac::OUTSIDE }));
                     std::process::exit(2);
-                }
-                uwl_vst3host::child::scan_main(p)
+                };
+                uwl_vst3host::child::scan_main(&p)
             }
             Some("--plug-host") => match uwl_vst3host::child::HostArgs::parse(&raw[1..]) {
-                Ok(a) if !mac::module_ok(&a.module) || (!a.effect && !mac::link_bundle_ok(&a.link_bundle)) => {
-                    println!("{}", serde_json::json!({ "event": "error", "error": mac::OUTSIDE, "fatal": true }));
-                    2
+                Ok(mut a) => {
+                    let module = mac::module_path(&a.module);
+                    let link = if a.effect { Some(a.link_bundle.clone()) } else { mac::module_path(&a.link_bundle) };
+                    match (module, link) {
+                        (Some(m), Some(l)) => {
+                            a.module = m;
+                            a.link_bundle = l;
+                            uwl_vst3host::child::host_main(a)
+                        }
+                        _ => {
+                            println!("{}", serde_json::json!({ "event": "error", "error": mac::OUTSIDE, "fatal": true }));
+                            2
+                        }
+                    }
                 }
-                Ok(a) => uwl_vst3host::child::host_main(a),
                 Err(e) => {
                     println!("{}", serde_json::json!({ "event": "error", "error": e, "fatal": true }));
                     2
@@ -95,13 +110,23 @@ mod mac {
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     }
 
-    /// Se relancer en place sans la responsabilite du compagnon (voir l'en-tete). Une seule fois ; un echec (une version de
-    /// macOS sans ce symbole) : on continue tel quel, comme avant.
-    pub fn disclaim() {
-        if !try_disclaim() {
-            // (24 nov., relecture) un echec se dit : le compagnon l'ecrit dans son journal (« notice »)
-            println!("{}", serde_json::json!({ "event": "notice", "notice": "uppwind-link-host could not drop the companion's permissions (macOS refused the restart): plugins run with them" }));
+    /// (3 dec., audit P2-8 d) Le refus d'une version publiee quand macOS refuse le relancement.
+    pub const NOT_DISCLAIMED: &str = "uppwind-link-host could not drop the companion's permissions (macOS refused the restart): no plugin is loaded";
+
+    /// Se relancer en place sans la responsabilite du compagnon (voir l'en-tete). Une seule fois ; ne revient qu'en cas
+    /// d'echec. (3 dec., audit P2-8 d) → true : une version de developpement continue telle quelle (avec un avis, comme
+    /// avant) ; false : une version publiee s'arrete (main), les plugins ne tournent jamais avec les autorisations du
+    /// compagnon.
+    pub fn disclaim() -> bool {
+        if try_disclaim() {
+            return true;
         }
+        if uwl_vst3host::dev_build() {
+            // (24 nov., relecture) un echec se dit : le compagnon l'ecrit dans son journal (« notice »)
+            println!("{}", serde_json::json!({ "event": "notice", "notice": "uppwind-link-host could not drop the companion's permissions (macOS refused the restart): plugins run with them (development build)" }));
+            return true;
+        }
+        false
     }
 
     /// Le relancement : ne revient qu'en cas d'echec (false).
@@ -186,24 +211,19 @@ mod mac {
         r.into_iter().filter_map(|p| p.canonicalize().ok()).collect()
     }
 
-    /// Le module est-il dans un des deux dossiers VST 3 (chemin resolu, liens suivis) ? Une version de developpement
-    /// (`uwl_vst3host::dev_build`) charge ce qu'on lui donne (les essais).
-    pub fn module_ok(p: &Path) -> bool {
+    /// Le module est-il dans un des deux dossiers VST 3 (chemin resolu, liens suivis) ? → ce chemin resolu, celui qui
+    /// sera charge (3 dec., audit P2-8 e : avant, le chemin d'origine etait charge apres le controle du chemin resolu).
+    /// Nos plugins (Notes, Return), dans le dossier VST 3 de l'utilisateur (plugin_install) : la meme regle. Une version
+    /// de developpement (`uwl_vst3host::dev_build`) charge ce qu'on lui donne (les essais).
+    pub fn module_path(p: &Path) -> Option<PathBuf> {
         if uwl_vst3host::dev_build() {
-            return true;
+            return Some(p.to_path_buf());
         }
         inside(p, &roots())
     }
 
-    /// Nos plugins (Notes, Return), dans le dossier VST 3 de l'utilisateur (plugin_install) : la meme regle.
-    pub fn link_bundle_ok(p: &Path) -> bool {
-        module_ok(p)
-    }
-
-    pub fn inside(p: &Path, roots: &[PathBuf]) -> bool {
-        match p.canonicalize() {
-            Ok(c) => roots.iter().any(|r| c.starts_with(r) && c != *r),
-            Err(_) => false,
-        }
+    pub fn inside(p: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+        let c = p.canonicalize().ok()?;
+        roots.iter().any(|r| c.starts_with(r) && c != *r).then_some(c)
     }
 }

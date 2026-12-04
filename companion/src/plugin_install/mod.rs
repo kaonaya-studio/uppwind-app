@@ -1052,6 +1052,11 @@ fn absolute(p: &Path) -> PathBuf {
 /// --setup, --wizard et --uninstall), et `--install-plugins`. Some(code) : fini.
 pub fn early(raw: &[String]) -> Option<i32> {
     if raw.iter().any(|a| a == elevate::FLAG) {
+        // (3 dec., audit P2-5) la compilation du Store ne demande jamais les droits d'administrateur (les plugins vont
+        // dans le dossier VST3 de la personne) : la copie elevee n'y a pas d'usage, l'option y est refusee
+        if crate::STORE {
+            return Some(elevate::USAGE);
+        }
         return Some(elevate::main(raw));
     }
     if let Some(i) = raw.iter().position(|a| a == DIR_FLAG) {

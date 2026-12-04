@@ -76,10 +76,10 @@ fn refuse_wrong(s: &mut TcpStream, hub: &Hub, what: &str, who: &p::Hello) {
     if locked {
         std::thread::sleep(LOCKED_DELAY);
         welcome(s, p::status::REFUSED, &format!("too many wrong {what}s: wait 30 s"));
-        crate::log(&format!("plugin link REFUSED: wrong {what} while the door is slowed down (too many wrong ones)"));
+        crate::session::log_plugin_refused(&format!("plugin link REFUSED: wrong {what} while the door is slowed down (too many wrong ones)"));
     } else {
         welcome(s, p::status::BAD_SECRET, &format!("wrong {what}: the companion state file changed (restart the DAW's plugin)"));
-        crate::log(&format!("plugin link REFUSED: wrong {what} from {} {} (pid {})", who.kind.name(), who.host, who.pid));
+        crate::session::log_plugin_refused(&format!("plugin link REFUSED: wrong {what} from {} {} (pid {})", who.kind.name(), who.host, who.pid));
     }
 }
 
@@ -95,16 +95,16 @@ pub fn run(mut s: TcpStream, hub: Arc<Hub>, peer: SocketAddr, mut ticket: crate:
         Ok((p::ty::HELLO, body)) => match p::decode_hello(&body) {
             Ok(h) => h,
             Err(e) => {
-                crate::log(&format!("plugin link REFUSED {peer}: {e}"));
+                crate::session::log_plugin_refused(&format!("plugin link REFUSED {peer}: {e}"));
                 return;
             }
         },
         Ok((t, _)) => {
-            crate::log(&format!("plugin link REFUSED {peer}: the first frame (0x{t:02x}) is not hello"));
+            crate::session::log_plugin_refused(&format!("plugin link REFUSED {peer}: the first frame (0x{t:02x}) is not hello"));
             return;
         }
         Err(Some(e)) => {
-            crate::log(&format!("plugin link REFUSED {peer}: {e}: closed"));
+            crate::session::log_plugin_refused(&format!("plugin link REFUSED {peer}: {e}: closed"));
             return;
         }
         Err(None) => return,
@@ -133,12 +133,12 @@ pub fn run(mut s: TcpStream, hub: Arc<Hub>, peer: SocketAddr, mut ticket: crate:
     }
     if hello.version != p::VERSION {
         welcome(&mut s, p::status::BAD_VERSION, &format!("the companion speaks version {}", p::VERSION));
-        crate::log(&format!("plugin link REFUSED: {} speaks version {}, the companion {}", hello.name, hello.version, p::VERSION));
+        crate::session::log_plugin_refused(&format!("plugin link REFUSED: {} speaks version {}, the companion {}", hello.name, hello.version, p::VERSION));
         return;
     }
     if !(8000..=384_000).contains(&hello.rate) || hello.max_block > 65536 || hello.channels == 0 || hello.channels > p::MAX_CHANNELS {
         welcome(&mut s, p::status::REFUSED, "bad format");
-        crate::log(&format!("plugin link REFUSED: bad format from {} ({} Hz, block {}, {} ch)", hello.name, hello.rate, hello.max_block, hello.channels));
+        crate::session::log_plugin_refused(&format!("plugin link REFUSED: bad format from {} ({} Hz, block {}, {} ch)", hello.name, hello.rate, hello.max_block, hello.channels));
         return;
     }
 
@@ -152,11 +152,11 @@ pub fn run(mut s: TcpStream, hub: Arc<Hub>, peer: SocketAddr, mut ticket: crate:
     let proof = match next_frame(&mut s, &mut rd, &mut buf, Instant::now(), AUTH_TIMEOUT, "auth") {
         Ok((p::ty::AUTH, body)) => body,
         Ok((t, _)) => {
-            crate::log(&format!("plugin link REFUSED {} {}: frame 0x{t:02x} instead of auth", hello.kind.name(), hello.host));
+            crate::session::log_plugin_refused(&format!("plugin link REFUSED {} {}: frame 0x{t:02x} instead of auth", hello.kind.name(), hello.host));
             return;
         }
         Err(e) => {
-            crate::log(&format!("plugin link: {} {} gave no proof ({}): closed", hello.kind.name(), hello.host, e.as_deref().unwrap_or("it left")));
+            crate::session::log_plugin_refused(&format!("plugin link: {} {} gave no proof ({}): closed", hello.kind.name(), hello.host, e.as_deref().unwrap_or("it left")));
             return;
         }
     };

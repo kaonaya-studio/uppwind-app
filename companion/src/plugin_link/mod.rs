@@ -341,10 +341,10 @@ impl Hub {
                                         conn::run(s, h2, a, ticket)
                                     });
                                 }
-                                _ => crate::log(&format!("plugin link REFUSED: {peer:?} is not this computer")),
+                                _ => crate::session::log_plugin_refused(&format!("plugin link REFUSED: {peer:?} is not this computer")),
                             }
                         }
-                        Err(e) => crate::log(&format!("plugin link accept: {e}")),
+                        Err(e) => crate::session::log_plugin_refused(&format!("plugin link accept: {e}")),
                     }
                 }
             })

@@ -69,6 +69,8 @@ features = [
     "Win32_System_Performance",
     # (11 nov.) la presence Discord (discord.rs) : PeekNamedPipe, lire le tube de Discord sans bloquer
     "Win32_System_Pipes",
+    # (3 dec., audit P2-5) le dossier System32 par GetSystemDirectoryW, pas par SystemRoot / windir (wizard::system32)
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # (29 nov., 0.4.18) les fenetres natives (src/ui/native) : la barre de defilement, les boutons dessines ; l'heure
     # locale (« last connected … »)
