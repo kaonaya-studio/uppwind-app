@@ -2,6 +2,10 @@
 
 Earlier versions: see the notes of each GitHub release.
 
+## Unreleased
+
+- `RELEASING.md` and `SECURITY.md`: the account's old name (`alakazam777`) is kept as an empty organisation, so that companions up to 0.4.15, which update through it without checking a signature, still reach this repository; it must never hold a repository `uppwind-app`, and the redirect is checked before each release.
+
 ## 0.4.19
 
 No 0.4.18 was published (its tag points to an earlier build and has no release): what it was meant to bring is here.
