@@ -96,8 +96,19 @@ pub fn hide_console() {
     }
 }
 
-/// Ouvre une adresse de la liste fermee (ipc::Link) dans le navigateur par defaut.
+/// (pure, 3 dec., audit P2-5) Une adresse que `open_url` passe au systeme : https seulement, sans espace ni caractere
+/// de controle (ni http:, ni file:, ni chemin local, ni rien que ShellExecuteW ou `open` lanceraient comme un fichier).
+pub fn url_allowed(url: &str) -> bool {
+    url.len() > "https://".len() && url.starts_with("https://") && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Ouvre une adresse de la liste fermee (ipc::Link) dans le navigateur par defaut ; une adresse que `url_allowed`
+/// refuse n'est pas ouverte (une ligne au journal).
 pub fn open_url(url: &str) {
+    if !url_allowed(url) {
+        crate::log(&format!("open: not an https address, not opened ({})", url.chars().take(80).collect::<String>()));
+        return;
+    }
     #[cfg(windows)]
     unsafe {
         use windows::core::HSTRING;
@@ -107,7 +118,7 @@ pub fn open_url(url: &str) {
     }
     // (26 oct.) macOS : /usr/bin/open (seulement les adresses https de ipc::Link)
     #[cfg(target_os = "macos")]
-    if url.starts_with("https://") {
+    {
         let _ = std::process::Command::new("/usr/bin/open").arg(url).stdin(std::process::Stdio::null()).spawn();
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -597,6 +608,16 @@ pub fn smoke_test(_kind: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_https_addresses_are_opened() {
+        assert!(url_allowed("https://beta.uppwind.com/atelier"));
+        assert!(url_allowed(crate::wizard::LOOPMIDI_URL) && url_allowed(crate::wizard::VBCABLE_URL) && url_allowed(crate::update::RELEASES_PAGE));
+        assert!(url_allowed(crate::wizard::studio_url()), "the studio's own page");
+        for bad in ["", "https://", "http://beta.uppwind.com", "file:///C:/Windows/System32/calc.exe", r"C:\Windows\System32\calc.exe", "calc.exe", "HTTPS://x", "https://x y", "https://x\n", r"\\server\share\x.exe", "javascript:alert(1)"] {
+            assert!(!url_allowed(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn the_page_carries_its_nonce_and_no_remote_content() {
