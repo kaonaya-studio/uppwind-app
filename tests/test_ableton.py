@@ -364,6 +364,65 @@ def live_obeys_nothing_on_midi_without_the_code():
     assert len(r.logs) - before <= 6, r.logs[before:]
 
 
+def hello_n(r, caps=("auth",)):
+    """Un HELLO par MIDI -> le nonce de son offre (HELLO_ACK.auth.n)."""
+    req = r.send(P.HELLO, {"v": 1, "caps": list(caps)})
+    rep = [x for x in r.replies() if x[1] == req]
+    assert len(rep) == 1 and rep[0][0] == P.HELLO_ACK, rep
+    return rep[0][2]["auth"]["n"]
+
+
+def auth_on(r, daw_n, secret=None):
+    """Un AUTH sur l'offre daw_n -> (reponses, cle de session si AUTH_ACK)."""
+    ns = P.new_nonce()
+    req = r.send(P.AUTH, {"n": ns, "p": P.studio_proof(secret or r.core.secret, daw_n, ns)})
+    rep = [x for x in r.replies() if x[1] == req]
+    key = P.session_key(r.core.secret, daw_n, ns) if rep and rep[0][0] == P.AUTH_ACK else None
+    return rep, key
+
+
+@test
+def a_strangers_hello_does_not_cancel_the_studios_handshake():
+    # (5 dec., audit P2-7 d) une seule offre etait gardee, ecrasee par tout HELLO : celui d'un inconnu, entre le HELLO
+    # du studio et son AUTH, faisait echouer l'AUTH. Les AUTH_OFFERS dernieres sont gardees
+    r = Rig()
+    shown = []
+    r.core._show = shown.append
+    first = hello_n(r)
+    foreign(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=40)
+    assert len(r.core.offers) == 2
+    rep, key = auth_on(r, first)
+    assert [c for c, q, d in rep] == [P.AUTH_ACK] and r.core.session and r.core.key == key, rep
+    r.key, r.ctr = key, 0
+    cmd, _req, _d = r.ask(P.PING, {"t": 1})
+    assert cmd == P.PONG
+    # l'offre est consommee : le meme AUTH rejoue est refuse, la session reste
+    rep, _k = auth_on(r, first)
+    assert rep[0][0] == P.ERROR and rep[0][2]["code"] == P.ERR_AUTH and r.core.key == key, rep
+    # un AUTH faux ne consomme rien et ne redit pas le code (barre d'etat)
+    r.key = None
+    r.t += C.CODE_EVERY + 1
+    n2 = hello_n(r)
+    said = len(shown)
+    r.t += C.CODE_EVERY + 1
+    rep, _k = auth_on(r, n2, secret=b"x" * P.SECRET_BYTES)
+    assert rep[0][0] == P.ERROR and rep[0][2]["code"] == P.ERR_AUTH and "Wrong" in rep[0][2]["msg"], rep
+    assert len(shown) == said, shown
+    rep, key2 = auth_on(r, n2)
+    assert rep[0][0] == P.AUTH_ACK and r.core.key == key2, rep
+    # AUTH_OFFERS HELLO de plus : la plus ancienne tombe ; une offre trop vieille aussi
+    old = hello_n(r)
+    for i in range(C.AUTH_OFFERS):
+        foreign(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=41 + i)
+    assert len(r.core.offers) == C.AUTH_OFFERS
+    rep, _k = auth_on(r, old)
+    assert rep[0][0] == P.ERROR and "Wrong" in rep[0][2]["msg"], rep
+    late = hello_n(r)
+    r.t += P.AUTH_PENDING_MS / 1000.0 + 1
+    rep, _k = auth_on(r, late)
+    assert rep[0][0] == P.ERROR and "HELLO first" in rep[0][2]["msg"] and not r.core.offers, rep
+
+
 @test
 def the_midi_code_is_kept_and_the_companion_one_wins():
     import types
@@ -420,13 +479,16 @@ def the_midi_code_is_kept_and_the_companion_one_wins():
     core.say_code(force=True)
     core.say_code()
     assert not shown and not [m for m in logs if P.code_of(a) in m], (shown, logs)
-    # un code de ce lancement seulement (le fichier n'a pas pu etre ecrit) : en entier au journal, une fois
+    # un code de ce lancement seulement (le fichier n'a pas pu etre ecrit) : (5 dec., audit P2-7 g) son id au journal,
+    # une fois, jamais le code ; le code en entier dans la barre d'etat seulement
     shown, logs = [], []
     core = C.LinkCore(song=lambda: None, send=lambda b: None, log=logs.append, now=lambda: 50.0, secret=a,
                       secret_from="session", show=shown.append)
     core.say_code(force=True)
+    core.say_code(force=True)
     core.say_code()
-    assert len([m for m in logs if P.code_of(a) in m]) == 1 and len(shown) == 1, (shown, logs)
+    assert not [m for m in logs if P.code_of(a) in m] and len([m for m in logs if core.kid in m]) == 1, logs
+    assert len(shown) == 1 and P.code_of(a) in shown[0], shown
 
 
 @test
@@ -724,8 +786,35 @@ def plugins_loadable_items_that_are_not_marked_device():
     logs = []
     r.core._log = logs.append
     r.browser.plugins = Item("Plug-Ins", [Item("VST3", [])])
+    r.t += C.PLUGIN_CACHE_S + 0.1                    # (5 dec.) le navigateur n'est relu qu'apres 5 s
     r.ask(P.PLUGINS)
     assert any("no plugin found" in m and "VST3[f=1" in m for m in logs), logs
+
+
+@test
+def a_new_plugin_list_reads_lives_browser_at_most_every_5_s():
+    # (5 dec., audit P2-7 e) chaque PLUGINS start=0 relisait tout le navigateur de Live, dans son fil principal
+    r = Rig()
+    r.ask(P.HELLO, {"v": 1})
+    reads = []
+    real = r.core.plugins
+
+    def counted():
+        if r.core.plugin_cache is None:
+            reads.append(r.t)
+        return real()
+    r.core.plugins = counted
+    for _ in range(20):
+        _c, _r, d = r.ask(P.PLUGINS)
+        assert [i["name"] for i in d["items"]][:2] == ["Wavetable", "Drum Rack"], d
+    assert len(reads) == 1, reads
+    r.browser.plugins = Item("Plug-Ins", [Item("VST", [Item("Vital", device=True)])])
+    r.t += C.PLUGIN_CACHE_S - 1
+    _c, _r, d = r.ask(P.PLUGINS)
+    assert "Serum" in [i["name"] for i in d["items"]] and len(reads) == 1, "read again inside 5 s"
+    r.t += 1.5
+    _c, _r, d = r.ask(P.PLUGINS)
+    assert "Serum" not in [i["name"] for i in d["items"]] and len(reads) == 2, reads
 
 
 def C_item_tree(n):
