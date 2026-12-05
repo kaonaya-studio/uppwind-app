@@ -323,22 +323,30 @@ pub fn plan(t: &mut Target, mode: Mode, force: bool, backups: &Path, stamp: &str
 }
 
 pub(crate) fn copy_dir(from: &Path, to: &Path) -> std::io::Result<u64> {
-    copy_dir_but(from, to, &[])
+    copy_dir_but(from, to, &[], false)
 }
 
-/// copy_dir sans ces fichiers du premier niveau. (24 nov., relecture) Les sauvegardes ne gardent pas uwl_secret.py : un
-/// code ne doit pas s'accumuler hors du dossier du script (apply le relit avant, et le remet).
-fn copy_dir_but(from: &Path, to: &Path, skip: &[&str]) -> std::io::Result<u64> {
+/// Le cache de Python : un dossier __pycache__, un fichier .pyc ou .pyo, a quelque niveau que ce soit.
+fn is_py_cache(name: &std::ffi::OsStr) -> bool {
+    let n = name.to_string_lossy().to_ascii_lowercase();
+    n == "__pycache__" || n.ends_with(".pyc") || n.ends_with(".pyo")
+}
+
+/// copy_dir sans ces fichiers du premier niveau, et sans le cache de Python (`no_cache`, a tous les niveaux).
+/// (24 nov., relecture) Les sauvegardes ne gardent pas uwl_secret.py : un code ne doit pas s'accumuler hors du dossier
+/// du script (apply le relit avant, et le remet). (5 dec., audit P2-7 f) Ni __pycache__ : uwl_secret.*.pyc y porte le
+/// meme code en clair ; Python refait ce cache.
+fn copy_dir_but(from: &Path, to: &Path, skip: &[&str], no_cache: bool) -> std::io::Result<u64> {
     std::fs::create_dir_all(to)?;
     let mut n = 0;
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let p = e.path();
-        if skip.iter().any(|s| e.file_name().to_str() == Some(*s)) {
+        if skip.iter().any(|s| e.file_name().to_str() == Some(*s)) || (no_cache && is_py_cache(&e.file_name())) {
             continue;
         }
         if e.file_type()?.is_dir() {
-            n += copy_dir(&p, &to.join(e.file_name()))?;
+            n += copy_dir_but(&p, &to.join(e.file_name()), &[], no_cache)?;
         } else {
             std::fs::copy(&p, to.join(e.file_name()))?;
             n += 1;
@@ -347,9 +355,13 @@ fn copy_dir_but(from: &Path, to: &Path, skip: &[&str]) -> std::io::Result<u64> {
     Ok(n)
 }
 
+/// Les fichiers d'un dossier, sans le cache de Python : ce qu'une sauvegarde doit avoir (plus le code).
 fn count_files(dir: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
-    rd.flatten().map(|e| if e.path().is_dir() { count_files(&e.path()) } else { 1 }).sum()
+    rd.flatten()
+        .filter(|e| !is_py_cache(&e.file_name()))
+        .map(|e| if e.path().is_dir() { count_files(&e.path()) } else { 1 })
+        .sum()
 }
 
 fn now_secs() -> u64 {
@@ -383,7 +395,8 @@ fn back_up_and_clear(dir: &Path, backup: &Path) -> Result<String, String> {
         return Err(format!("the backup folder {} already exists", backup.display()));
     }
     let skip = [SECRET_FILE, SECRET_TMP];
-    let n = copy_dir_but(dir, backup, &skip).map_err(|e| format!("cannot copy {} to {} ({e})", dir.display(), backup.display()))?;
+    let n = copy_dir_but(dir, backup, &skip, true).map_err(|e| format!("cannot copy {} to {} ({e})", dir.display(), backup.display()))?;
+    // des deux cotes, le cache de Python ne compte pas (count_files)
     let skipped = skip.iter().filter(|s| dir.join(s).is_file()).count() as u64;
     if count_files(backup) + skipped != count_files(dir) {
         return Err(format!("the copy in {} is incomplete: nothing was changed", backup.display()));

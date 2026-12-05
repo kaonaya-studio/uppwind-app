@@ -4,6 +4,7 @@ Earlier versions: see the notes of each GitHub release.
 
 ## Unreleased
 
+- **Script backups keep no Python cache.** When the companion updates or removes a DAW script, the copy in `backups\` leaves out every `__pycache__` folder and `.pyc`/`.pyo` file, at any depth (`__pycache__\uwl_secret.*.pyc` held the MIDI link code, which the backups already left out as `uwl_secret.py`); the check that the copy is complete counts the same way on both sides. Python rebuilds the cache.
 - `RELEASING.md` and `SECURITY.md`: the account's old name (`alakazam777`) is kept as an empty organisation, so that companions up to 0.4.15, which update through it without checking a signature, still reach this repository; it must never hold a repository `uppwind-app`, and the redirect is checked before each release.
 - **The downloaded update is held from its check to its start.** The exe written in `updates\` is opened without write or delete sharing, read back and hashed through that handle, its version block read, and the handle kept until `CreateProcessW` returns; before, it was read back by its path and closed, then started by its path.
 - `UWC_DWM_DUMP` (writes captured window images to a folder) and `UWLINK_DEV_FILE` (another state file for Live's script channel) are read only by development builds, like `UWL_HOST_*`; the tests still set `UWLINK_DEV_FILE`.
