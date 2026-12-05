@@ -94,7 +94,7 @@ try:
 except Exception:
     _companion_secret = None
 
-SCRIPT_VERSION = "1.4.0"  # (24 nov.) 1.4.0 : le chemin MIDI authentifie (code, uwl_secret.py) ; 1.3.3 : la file de sortie MIDI bornee ; 1.3.2 : le canal local refuse un jeton non ASCII
+SCRIPT_VERSION = "1.4.1"  # (5 dec.) 1.4.1 : quatre offres HELLO, gros datagrammes et code hors de Log.txt (audit P2-7) ; (24 nov.) 1.4.0 : le chemin MIDI authentifie (code, uwl_secret.py) ; 1.3.3 : la file de sortie MIDI bornee ; 1.3.2 : le canal local refuse un jeton non ASCII
 TAG = "[Uppwind Link]"
 CHANNEL_PRIORITY = 2          # le vrai script sert le canal local avant le script de dev (priorite 1)
 LINK_TRANSPORT = 2            # (25 oct.) le fichier d'etat le dit au compagnon : LINK et ROUTES sont servis ici ;
