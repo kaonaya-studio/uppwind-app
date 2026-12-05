@@ -1122,6 +1122,20 @@ fn main() {
         },
         _ => None,
     };
+    // (5 dec., audit P2-7 f) le cache de Python des anciennes sauvegardes de scripts (le code du lien MIDI y etait en
+    // clair) : efface en passant ; jamais pendant un essai de l'installeur (ses chemins ne sont pas ceux d'ici)
+    if !wizard::trial() {
+        std::thread::spawn(|| {
+            let Ok(p) = setup::env::Paths::from_env() else { return };
+            let (n, errors) = setup::scripts::purge_py_cache(&p.backups());
+            if n > 0 {
+                log(&format!("setup: removed {n} Python cache file(s) from the script backups"));
+            }
+            for e in errors {
+                log(&format!("setup: backups: {e}"));
+            }
+        });
+    }
     println!("Ctrl+C stops the companion.");
     println!();
 

@@ -1335,7 +1335,8 @@ pub(crate) mod tests {
         assert!(r3.errors.is_empty(), "{:?}", r3.errors);
         assert_eq!(r3.scripts[0].after, Some(Status::UpToDate));
         assert!(std::fs::read_to_string(bk.join("UppwindLink.py")).unwrap().contains("0.9.0"), "the old version is in the backup");
-        assert!(bk.join("mine.py").is_file() && bk.join("__pycache__").join("x.pyc").is_file());
+        assert!(bk.join("mine.py").is_file(), "the user's file is in the backup");
+        assert!(!bk.join("__pycache__").exists(), "Python's cache is not (audit P2-7 f)");
         assert!(!ab.join("mine.py").exists(), "the folder is the bundle again");
         // 4. une version plus recente : laissee, sauf --force
         let cur = std::fs::read_to_string(ab.join("UppwindLink.py")).unwrap();
@@ -1395,6 +1396,59 @@ pub(crate) mod tests {
         assert!(std::fs::read_to_string(dir.join("device_UppwindLink.py")).unwrap().contains("0.1.0"));
         assert!(!dir.join(scripts::MARKER).exists());
         assert!(r.scripts[0].backup.as_ref().unwrap().join("mine.txt").is_file(), "and the copy stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Les .pyc/.pyo et les dossiers __pycache__ trouves sous un dossier (sauvegarde) : il ne doit y en avoir aucun.
+    fn py_cache_in(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if n == "__pycache__" || n.ends_with(".pyc") || n.ends_with(".pyo") {
+                found.push(e.path());
+            }
+            if e.path().is_dir() {
+                found.extend(py_cache_in(&e.path()));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn backups_keep_no_python_cache_and_a_failed_write_still_puts_the_script_back() {
+        // (5 dec., audit P2-7 f) __pycache__/uwl_secret.*.pyc porte le code du lien MIDI en clair, comme uwl_secret.py
+        let root = temp_root("pycache");
+        let p = machine(&root);
+        let o = Opts { apply: true, daws: vec![Daw::Fl], ..Default::default() };
+        let dir = gather(&p, &o, "20261205-090000").scripts[0].dir.clone();
+        std::fs::create_dir_all(dir.join("__pycache__")).unwrap();
+        std::fs::create_dir_all(dir.join("sub").join("__pycache__")).unwrap();
+        std::fs::write(dir.join("device_UppwindLink.py"), "SCRIPT_VERSION = \"0.1.0\"\n").unwrap();
+        let code = scripts::new_code().unwrap();
+        scripts::write_secret(&dir, &code).unwrap();
+        std::fs::write(dir.join("__pycache__").join("uwl_secret.cpython-311.pyc"), format!("compiled {code}")).unwrap();
+        std::fs::write(dir.join("__pycache__").join("device_UppwindLink.cpython-311.pyc"), "pyc").unwrap();
+        std::fs::write(dir.join("old.pyo"), "pyo").unwrap();
+        std::fs::write(dir.join("sub").join("keep.py"), "# kept").unwrap();
+        std::fs::write(dir.join("sub").join("__pycache__").join("keep.cpython-311.pyc"), "pyc").unwrap();
+        std::fs::write(dir.join("sub").join("also.PYC"), "pyc").unwrap();
+        let r = gather(&p, &o, "20261205-090100");
+        assert_eq!(r.scripts[0].action, Action::Update);
+        // l'ecriture echoue apres la sauvegarde (un nom de fichier interdit, comme a_failed_write_puts_the_old_folder_back)
+        static BAD: &[(&str, &[u8])] = &[("device_UppwindLink.py", b"SCRIPT_VERSION = \"2.0.0\"\n"), ("bad\0name.py", b"x")];
+        let b = scripts::Bundle { daw: Daw::Fl, folder: "Uppwind Link", files: BAD, version_file: "device_UppwindLink.py" };
+        let e = scripts::apply_with(&r.scripts[0], &b).unwrap_err();
+        assert!(e.contains("put back"), "the copy was accepted as complete, then put back: {e}");
+        // la sauvegarde : le script et les fichiers de l'utilisateur, ni le code ni aucun cache
+        let bk = r.scripts[0].backup.clone().unwrap();
+        assert!(bk.join("device_UppwindLink.py").is_file() && bk.join("sub").join("keep.py").is_file());
+        assert!(py_cache_in(&bk).is_empty(), "{:?}", py_cache_in(&bk));
+        assert!(!bk.join(scripts::SECRET_FILE).exists());
+        // le dossier remis : le script d'avant, et son code
+        assert!(std::fs::read_to_string(dir.join("device_UppwindLink.py")).unwrap().contains("0.1.0"));
+        assert_eq!(std::fs::read_to_string(dir.join("sub").join("keep.py")).unwrap(), "# kept");
+        assert_eq!(scripts::read_secret(&dir).as_deref(), Some(code.as_str()));
+        assert!(!dir.join(scripts::MARKER).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
