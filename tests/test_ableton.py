@@ -1089,6 +1089,78 @@ def dev_channel_refuses_strangers():
     assert rep["ok"] is False and "ZeroDivisionError" in rep["error"] and rep["id"] == 9
 
 
+class FakeSock(object):
+    """Un socket dont recvfrom leve les erreurs donnees, puis « rien a lire »."""
+    def __init__(self, errors):
+        self.errors = list(errors)
+
+    def recvfrom(self, n):
+        if self.errors:
+            raise self.errors.pop(0)
+        raise OSError(10035, "would block")
+
+    def close(self):
+        pass
+
+
+@test
+def an_oversized_datagram_is_refused_without_a_log_line():
+    # (5 dec., audit P2-7 c) sous Windows, un datagramme plus gros que le tampon fait lever recvfrom (10040) au lieu
+    # d'etre tronque : chacun ecrivait une ligne dans Log.txt, avant tout controle du jeton. Un refus, sans ligne ; les
+    # autres erreurs : une ligne au plus toutes les 10 s
+    import socket
+    logs, t = [], [500.0]
+    ch = ECH.LocalChannel(lambda q: {"ok": True}, log=logs.append, port=0, path=os.devnull, registry={},
+                          now=lambda: t[0])
+    ch.sock = FakeSock([OSError(10040, "message too long")] * 40)
+    got = ch.poll()
+    assert got == ECH.PER_POLL and ch.rejected == ECH.PER_POLL and not logs, (got, ch.rejected, logs)
+    while ch.sock.errors:
+        ch.poll()
+    assert ch.rejected == 40 and not logs, logs
+    ch.sock = FakeSock([OSError(10022, "invalid")] * 5)
+    for _ in range(5):
+        ch.poll()
+    assert len(logs) == 1 and "recv" in logs[0], logs
+    t[0] += ECH.RECV_LOG_EVERY
+    ch.sock = FakeSock([OSError(10022, "invalid")])
+    ch.poll()
+    assert len(logs) == 2, logs
+    # pour de vrai : 70 000 octets ne partent pas en un datagramme (65 507 au plus), alors le plus gros qui part, sur
+    # 127.0.0.1 : Windows leve 10040 a la lecture, ailleurs il est tronque et refuse par accept ; rien au journal
+    ch.sock = None
+    assert ch.open()
+    logs[:] = []
+    try:
+        cli = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            cli.sendto(b"x" * 70000, ("127.0.0.1", ch.port))
+            raise AssertionError("a 70 000-byte datagram was sent")
+        except OSError:
+            pass
+        before = ch.rejected
+        size = 65507
+        while True:
+            try:
+                cli.sendto(b"x" * size, ("127.0.0.1", ch.port))
+                break
+            except OSError:
+                size -= 1000
+                assert size > ECH.MAX_IN, "no big datagram could be sent"
+        ok = ('{"token": "%s", "id": 5, "cmd": "HELLO"}' % ch.token).encode()
+        cli.sendto(ok, ("127.0.0.1", ch.port))
+        cli.settimeout(3.0)
+        import time as _t
+        end = _t.time() + 3.0
+        while ch.rejected == before and _t.time() < end:
+            ch.poll()
+        reply = json.loads(cli.recvfrom(65536)[0].decode("utf-8"))
+        cli.close()
+    finally:
+        ch.close()
+    assert ch.rejected == before + 1 and reply["id"] == 5 and not logs, (size, ch.rejected, logs)
+
+
 @test
 def channel_and_cli_over_udp_on_the_real_ports():
     # la coquille (sans Live ni _Framework) ouvre le canal sur la vraie plage de ports et ecrit son fichier d'etat ;
