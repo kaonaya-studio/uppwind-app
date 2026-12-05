@@ -1423,8 +1423,7 @@ pub(crate) mod tests {
         let dir = gather(&p, &o, "20261205-090000").scripts[0].dir.clone();
         std::fs::create_dir_all(dir.join("__pycache__")).unwrap();
         std::fs::create_dir_all(dir.join("sub").join("__pycache__")).unwrap();
-        std::fs::write(dir.join("device_UppwindLink.py"), "SCRIPT_VERSION = \"0.1.0\"
-").unwrap();
+        std::fs::write(dir.join("device_UppwindLink.py"), "SCRIPT_VERSION = \"0.1.0\"\n").unwrap();
         let code = scripts::new_code().unwrap();
         scripts::write_secret(&dir, &code).unwrap();
         std::fs::write(dir.join("__pycache__").join("uwl_secret.cpython-311.pyc"), format!("compiled {code}")).unwrap();
@@ -1436,8 +1435,7 @@ pub(crate) mod tests {
         let r = gather(&p, &o, "20261205-090100");
         assert_eq!(r.scripts[0].action, Action::Update);
         // l'ecriture echoue apres la sauvegarde (un nom de fichier interdit, comme a_failed_write_puts_the_old_folder_back)
-        static BAD: &[(&str, &[u8])] = &[("device_UppwindLink.py", b"SCRIPT_VERSION = \"2.0.0\"
-"), ("bad name.py", b"x")];
+        static BAD: &[(&str, &[u8])] = &[("device_UppwindLink.py", b"SCRIPT_VERSION = \"2.0.0\"\n"), ("bad\0name.py", b"x")];
         let b = scripts::Bundle { daw: Daw::Fl, folder: "Uppwind Link", files: BAD, version_file: "device_UppwindLink.py" };
         let e = scripts::apply_with(&r.scripts[0], &b).unwrap_err();
         assert!(e.contains("put back"), "the copy was accepted as complete, then put back: {e}");
