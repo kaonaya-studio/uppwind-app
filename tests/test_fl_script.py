@@ -499,10 +499,45 @@ def nothing_is_obeyed_without_the_code():
     # ... un mauvais AUTH ne le redit plus ; le Script output ne l'a ecrit qu'une fois, au lancement
     assert len(r.w.hints) == hints, r.w.hints
     assert len([m for m in r.printed if P.code_of(r.s.S.secret) in m]) == 1, r.printed
-    # l'offre ne vaut qu'une fois : rejouer un AUTH juste apres un echec ne marche pas non plus
+    # (5 dec., audit P2-7 d) un AUTH faux ne consomme pas l'offre : l'AUTH juste du studio passe encore ; l'offre ne
+    # vaut qu'une fois : le meme AUTH rejoue ensuite est refuse
     good = P.studio_proof(r.s.S.secret, d["auth"]["n"], ns)
     rep = attacker(r, P.AUTH, {"n": ns, "p": good}, req=9)
-    assert rep[0][2]["code"] == P.ERR_AUTH and r.s.S.key is None, rep
+    assert rep[0][0] == P.AUTH_ACK and r.s.S.key is not None, rep
+    key = r.s.S.key
+    rep = attacker(r, P.AUTH, {"n": ns, "p": good}, req=10)
+    assert rep[0][2]["code"] == P.ERR_AUTH and r.s.S.key == key, rep
+
+
+@test
+def a_strangers_hello_does_not_cancel_the_studios_handshake():
+    # (5 dec., audit P2-7 d) une seule offre etait gardee, ecrasee par tout HELLO : celui d'un inconnu, entre le HELLO
+    # du studio et son AUTH, faisait echouer l'AUTH. Les AUTH_OFFERS dernieres sont gardees
+    r = Rig()
+    _c, _q, d = r.ask(P.HELLO, {"v": 1, "caps": ["auth"]})
+    first = d["auth"]["n"]
+    attacker(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=40)
+    assert len(r.s.S.offers) == 2
+    ns = P.new_nonce()
+    cmd, _q, ack = r.ask(P.AUTH, {"n": ns, "p": P.studio_proof(r.s.S.secret, first, ns)})
+    assert cmd == P.AUTH_ACK and r.s.S.session, (cmd, ack)
+    r.key, r.ctr = P.session_key(r.s.S.secret, first, ns), 0
+    assert r.ask(P.PING, {"t": 1})[0] == P.PONG
+    # AUTH_OFFERS HELLO de plus : la plus ancienne tombe ; une offre trop vieille aussi
+    _c, _q, d = r.ask(P.HELLO, {"v": 1, "caps": ["auth"]})
+    old = d["auth"]["n"]
+    for i in range(r.s.AUTH_OFFERS):
+        attacker(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=41 + i)
+    assert len(r.s.S.offers) == r.s.AUTH_OFFERS
+    ns = P.new_nonce()
+    rep = attacker(r, P.AUTH, {"n": ns, "p": P.studio_proof(r.s.S.secret, old, ns)}, req=50)
+    assert rep[0][2]["code"] == P.ERR_AUTH and "Wrong" in rep[0][2]["msg"], rep
+    r.advance(P.AUTH_PENDING_MS / 1000.0 + 1, idle=False)
+    _c, _q, d = attacker(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=51)[0]
+    assert len(r.s.S.offers) == r.s.AUTH_OFFERS
+    ns = P.new_nonce()
+    rep = attacker(r, P.AUTH, {"n": ns, "p": P.studio_proof(r.s.S.secret, d["auth"]["n"], ns)}, req=52)
+    assert rep[0][0] == P.AUTH_ACK and len(r.s.S.offers) == 0, rep
 
 
 @test
