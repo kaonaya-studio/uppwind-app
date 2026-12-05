@@ -364,6 +364,69 @@ fn count_files(dir: &Path) -> u64 {
         .sum()
 }
 
+/// (5 dec., audit P2-7 f) Le cache de Python des sauvegardes faites avant que copy_dir_but ne le laisse de cote :
+/// __pycache__/uwl_secret.*.pyc y porte le code du lien MIDI en clair. Seulement dans les dossiers de scripts
+/// (`ableton-…`, `fl-…`), jamais les sauvegardes des reglages de FL a cote ; aucun lien n'est suivi (ni `backups`
+/// lui-meme s'il en est un). → (fichiers effaces, erreurs).
+pub fn purge_py_cache(backups: &Path) -> (u64, Vec<String>) {
+    let (mut n, mut errors) = (0, Vec::new());
+    let Ok(m) = std::fs::symlink_metadata(backups) else { return (n, errors) };
+    if !m.is_dir() {
+        return (n, errors);
+    }
+    let Ok(rd) = std::fs::read_dir(backups) else { return (n, errors) };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ours = [Daw::Ableton, Daw::Fl].iter().any(|d| name.starts_with(&format!("{}-", d.key())));
+        if ours && e.file_type().is_ok_and(|t| t.is_dir()) {
+            purge_in(&e.path(), &mut n, &mut errors);
+        }
+    }
+    (n, errors)
+}
+
+fn purge_in(dir: &Path, n: &mut u64, errors: &mut Vec<String>) {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => return errors.push(format!("cannot read {} ({e})", dir.display())),
+    };
+    for e in rd.flatten() {
+        // file_type ne suit pas les liens : un lien (ou une jonction) est laisse tel quel
+        let Ok(t) = e.file_type() else { continue };
+        let p = e.path();
+        if t.is_symlink() {
+            continue;
+        }
+        if is_py_cache(&e.file_name()) {
+            if t.is_dir() {
+                let files = files_under(&p);
+                match std::fs::remove_dir_all(&p) {
+                    Ok(()) => *n += files,
+                    Err(e) => errors.push(format!("cannot remove {} ({e})", p.display())),
+                }
+            } else {
+                match std::fs::remove_file(&p) {
+                    Ok(()) => *n += 1,
+                    Err(e) => errors.push(format!("cannot remove {} ({e})", p.display())),
+                }
+            }
+        } else if t.is_dir() {
+            purge_in(&p, n, errors);
+        }
+    }
+}
+
+/// Les fichiers d'un dossier, sans suivre les liens (pour dire combien la purge en a efface).
+fn files_under(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() && !t.is_symlink() => files_under(&e.path()),
+            _ => 1,
+        })
+        .sum()
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -495,6 +558,50 @@ pub fn apply_with(t: &Target, b: &Bundle) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_backups_lose_their_python_cache_and_nothing_else() {
+        // (5 dec., audit P2-7 f) une sauvegarde faite avant que copy_dir_but ne laisse le cache de cote
+        let root = crate::setup::tests::temp_root("purge");
+        let backups = root.join("backups");
+        let bk = backups.join("fl-20261101-090000").join("Uppwind Link");
+        let w = |p: &Path, s: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        };
+        w(&bk.join("device_UppwindLink.py"), "SCRIPT_VERSION = \"0.1.0\"\n");
+        w(&bk.join(MARKER), "{}");
+        w(&bk.join("mine.txt"), "keep me");
+        w(&bk.join("__pycache__").join("uwl_secret.cpython-311.pyc"), "compiled code");
+        w(&bk.join("__pycache__").join("device_UppwindLink.cpython-311.pyc"), "pyc");
+        w(&bk.join("old.pyo"), "pyo");
+        w(&bk.join("sub").join("keep.py"), "# kept");
+        w(&bk.join("sub").join("__pycache__").join("keep.cpython-311.pyc"), "pyc");
+        w(&bk.join("sub").join("also.PYC"), "pyc");
+        w(&backups.join("ableton-20261101-090000").join("UppwindLink").join("__pycache__").join("x.pyc"), "pyc");
+        // pas a nous : les reglages de FL a cote, et un dossier qui n'est pas une sauvegarde de script
+        w(&backups.join("fl-registry-20261101-090000.reg"), "reg");
+        w(&backups.join("other").join("__pycache__").join("y.pyc"), "pyc");
+        let (n, errors) = purge_py_cache(&backups);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(n, 6, "two .pyc in __pycache__, the .pyo, sub's __pycache__, also.PYC, Live's __pycache__");
+        assert!(!bk.join("__pycache__").exists() && !bk.join("old.pyo").exists());
+        assert!(!bk.join("sub").join("__pycache__").exists() && !bk.join("sub").join("also.PYC").exists());
+        assert!(!backups.join("ableton-20261101-090000").join("UppwindLink").join("__pycache__").exists());
+        for keep in [bk.join("device_UppwindLink.py"), bk.join(MARKER), bk.join("mine.txt"), bk.join("sub").join("keep.py")] {
+            assert!(keep.is_file(), "{}", keep.display());
+        }
+        assert!(backups.join("fl-registry-20261101-090000.reg").is_file());
+        assert!(backups.join("other").join("__pycache__").join("y.pyc").is_file(), "only the script backups are touched");
+        assert_eq!(purge_py_cache(&backups), (0, vec![]), "nothing left the second time");
+        assert_eq!(purge_py_cache(&root.join("none")), (0, vec![]), "no backups folder: nothing to do");
+        // la sauvegarde remet toujours le script
+        let dir = root.join("restored");
+        copy_dir(&bk, &dir).unwrap();
+        assert!(std::fs::read_to_string(dir.join("device_UppwindLink.py")).unwrap().contains("0.1.0"));
+        assert_eq!(std::fs::read_to_string(dir.join("sub").join("keep.py")).unwrap(), "# kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_midi_code_is_the_scripts_own_byte_for_byte() {
