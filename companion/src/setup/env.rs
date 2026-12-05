@@ -112,6 +112,14 @@ impl Paths {
             home,
         })
     }
+    /// Les chemins de cette machine (ceux de la fausse si UWC_SETUP_ROOT est donne), comme Probe::from_env.
+    pub fn from_env() -> Result<Paths, String> {
+        if cfg!(target_os = "macos") {
+            Paths::from_lookup_macos(|k| std::env::var_os(k))
+        } else {
+            Paths::from_lookup(|k| std::env::var_os(k), super::winsys::documents_folder)
+        }
+    }
     /// `get` lit une variable d'environnement ; `documents` donne le dossier Documents connu de Windows.
     pub fn from_lookup(get: impl Fn(&str) -> Option<OsString>, documents: impl Fn() -> Option<PathBuf>) -> Result<Paths, String> {
         if let Some(root) = get(ROOT_ENV).filter(|v| !v.is_empty()) {
@@ -441,7 +449,7 @@ impl Probe {
         if let Some(root) = std::env::var_os(ROOT_ENV).filter(|v| !v.is_empty()) {
             return Ok(Probe::from_root(Path::new(&root)));
         }
-        let paths = if cfg!(target_os = "macos") { Paths::from_lookup_macos(|k| std::env::var_os(k))? } else { Paths::from_lookup(|k| std::env::var_os(k), super::winsys::documents_folder)? };
+        let paths = Paths::from_env()?;
         Ok(Probe {
             paths,
             reg: Box::new(super::winsys::RealRegistry),
