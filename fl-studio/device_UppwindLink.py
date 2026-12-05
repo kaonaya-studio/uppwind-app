@@ -99,7 +99,8 @@ import ui
 
 import uwlink_protocol as P
 
-SCRIPT_VERSION = "1.5.0"  # (24 nov.) 1.5.0 : le chemin MIDI authentifie ; 1.4.1 : PARAM_SET lie ou suivi, file bornee
+SCRIPT_VERSION = "1.5.1"  # (5 dec.) 1.5.1 : le code ne part plus sur le port de retour (audit P2-7) ; (24 nov.) 1.5.0 :
+# le chemin MIDI authentifie ; 1.4.1 : PARAM_SET lie ou suivi, file bornee
 TAG = "[Uppwind Link]"
 DAW_NAME = "FL Studio"
 CAPS = ["list", "bind", "set", "audition", "tempo", "notes", "editor", "params", "auth"]
