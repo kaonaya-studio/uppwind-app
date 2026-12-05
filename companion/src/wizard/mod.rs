@@ -676,6 +676,19 @@ fn self_update(show: bool) -> i32 {
         }
     };
     let c = update_choices(&m, p.dirs.startup_link().exists(), show);
+    // (5 dec., audit N-1) Windows : le chemin REEL de l'image qui tourne, tenu jusqu'a la fin de cette fonction (`_held`) :
+    // l'exe copie par flow::install est bien celui-ci (avant : current_exe, puis une copie par ce chemin ; un programme
+    // du meme compte pouvait renommer l'exe lance et poser un autre fichier a sa place). La poignee se ferme a la sortie
+    // du processus, avant l'effacement de cet exe (sweep_update_leftovers, ou cleanup_after_exit plus bas).
+    #[cfg(windows)]
+    let (exe, _held) = match held_own_image() {
+        Ok(x) => x,
+        Err(e) => {
+            report(false, true, std::slice::from_ref(&e), &[]);
+            return 1;
+        }
+    };
+    #[cfg(not(windows))]
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
@@ -754,6 +767,25 @@ fn self_update(show: bool) -> i32 {
     } else {
         1
     }
+}
+
+/// (5 dec., audit N-1) `--self-update` sous Windows : sa propre image (`plugin_install::elevate::own_image`, qui suit
+/// un renommage), tenue (`elevate::hold` : ni ecriture, ni renommage, ni effacement tant que la poignee vit), puis
+/// relue : si elle a change entre les deux, rien n'est installe.
+#[cfg(windows)]
+fn held_own_image() -> Result<(PathBuf, std::fs::File), String> {
+    hold_image(crate::plugin_install::elevate::own_image)
+}
+
+/// (5 dec.) Le coeur de `held_own_image`, `image` donnant le chemin de l'image (les essais en passent un autre).
+#[cfg(windows)]
+fn hold_image(image: impl Fn() -> Option<PathBuf>) -> Result<(PathBuf, std::fs::File), String> {
+    let exe = image().ok_or_else(|| "cannot find this program's own file".to_string())?;
+    let held = crate::plugin_install::elevate::hold(&exe).map_err(|e| format!("cannot hold this program's own file while it installs ({e}): nothing was installed"))?;
+    if image().as_deref() != Some(exe.as_path()) {
+        return Err("this program's own file moved while it was being checked: nothing was installed".into());
+    }
+    Ok((exe, held))
 }
 
 /// (11 nov., pure) `--self-update` : cette version (`this`) peut-elle remplacer la copie installee, dont `installed` est
@@ -1121,5 +1153,85 @@ mod self_update_tests {
         // l'exe qui tourne, s'il est dans updates\ (un --replace lance depuis la), n'est jamais dans la liste
         assert!(update_leftovers(&app, &up.join("uppwind-companion-0.4.19.exe"), "0.4.19").iter().all(|p| !p.ends_with("uppwind-companion-0.4.19.exe")));
         let _ = std::fs::remove_dir_all(&app);
+    }
+}
+
+/// (5 dec., audit N-1) `--self-update` tient sa propre image pendant qu'il s'installe.
+#[cfg(all(test, windows))]
+mod n1_tests {
+    use super::*;
+
+    fn base(tag: &str) -> PathBuf {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let b = std::env::temp_dir().join(format!("uwc-n1-{tag}-{}-{t}", std::process::id()));
+        std::fs::create_dir_all(&b).unwrap();
+        b
+    }
+
+    /// Tenue : ni ecrite, ni renommee, ni effacee ; ce que self_update en fait marche toujours (la lire, la comparer,
+    /// la copier a la place de la copie installee avec replace_exe, comme flow::install).
+    #[test]
+    fn a_held_image_cannot_be_swapped_but_can_still_be_installed() {
+        let b = base("held");
+        let up = b.join("updates");
+        std::fs::create_dir_all(&up).unwrap();
+        let exe = up.join("uppwind-companion-9.0.0.exe");
+        std::fs::write(&exe, b"MZ original").unwrap();
+        let p = exe.clone();
+        let (got, held) = hold_image(|| Some(p.clone())).unwrap();
+        assert_eq!(got, exe);
+        assert!(std::fs::write(&exe, b"MZ other").is_err(), "written while held");
+        assert!(std::fs::rename(&exe, up.join("aside.exe")).is_err(), "renamed while held");
+        assert!(std::fs::remove_file(&exe).is_err(), "removed while held");
+        assert_eq!(std::fs::read(&got).unwrap(), b"MZ original");
+        assert!(firstrun::same_file(&got, &exe));
+        let dst = b.join("uppwind-companion.exe");
+        assert_eq!(install::replace_exe(&got, &dst), Ok(None), "copied while held (nothing there yet)");
+        std::fs::write(&dst, b"MZ previous").unwrap();
+        install::replace_exe(&got, &dst).expect("copied while held (in place of the previous copy)");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"MZ original");
+        drop(held);
+        std::fs::rename(&exe, up.join("aside.exe")).expect("renamed once released");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    /// L'image a change entre la premiere lecture et la poignee : refuse, et rien ne reste tenu. Pas d'image : refuse.
+    #[test]
+    fn a_moved_image_is_refused() {
+        let b = base("moved");
+        let first = b.join("first.exe");
+        let second = b.join("second.exe");
+        std::fs::write(&first, b"MZ a").unwrap();
+        std::fs::write(&second, b"MZ b").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let e = hold_image(|| {
+            calls.set(calls.get() + 1);
+            Some(if calls.get() == 1 { first.clone() } else { second.clone() })
+        })
+        .unwrap_err();
+        assert!(e.contains("moved") && e.contains("nothing was installed"), "{e}");
+        assert_eq!(calls.get(), 2);
+        std::fs::rename(&first, b.join("free.exe")).expect("not held after a refusal");
+        assert!(hold_image(|| None).unwrap_err().contains("own file"));
+        let missing = b.join("missing.exe");
+        assert!(hold_image(|| Some(missing.clone())).is_err(), "a missing file is never held");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    /// La vraie image de ce processus (l'exe des essais) : trouvee, et tant qu'elle est tenue, ni renommee ni ouverte
+    /// en ecriture (sans troncature : Windows refuse deja d'ecrire une image qui tourne, seul le renommage dit
+    /// quelque chose de la poignee).
+    #[test]
+    fn the_running_image_is_found_and_held() {
+        let (me, held) = held_own_image().unwrap();
+        assert!(me.is_file(), "{}", me.display());
+        assert!(firstrun::same_file(&me, &std::env::current_exe().unwrap()));
+        let aside = me.with_extension("n1-aside.exe");
+        if std::fs::rename(&me, &aside).is_ok() {
+            let _ = std::fs::rename(&aside, &me);
+            panic!("the running image was renamed while held");
+        }
+        assert!(std::fs::OpenOptions::new().write(true).open(&me).is_err(), "opened for writing while held");
+        drop(held);
     }
 }

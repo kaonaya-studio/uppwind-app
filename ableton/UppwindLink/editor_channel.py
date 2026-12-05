@@ -117,6 +117,10 @@ def shared_registry():
 
 WOULD_BLOCK = (errno.EAGAIN, errno.EWOULDBLOCK, 10035)        # rien a lire (10035 : WSAEWOULDBLOCK)
 RESET = (errno.ECONNRESET, 10054)   # Windows : le dernier destinataire n'ecoute plus (un outil deja parti)
+# (5 dec., audit P2-7 c) Windows : un datagramme plus gros que le tampon fait lever recvfrom (10040 : WSAEMSGSIZE) au
+# lieu d'etre tronque ; il est jete quand meme. C'est un refus comme un autre : compte, jamais au journal
+TOO_BIG = (errno.EMSGSIZE, 10040)
+RECV_LOG_EVERY = 10.0         # s : les autres erreurs de lecture, une ligne au plus a cet intervalle
 
 
 def _code(e):
@@ -150,6 +154,7 @@ class LocalChannel(object):
         self.name = str(self.info.get("script") or "a Live script")
         self.priority = int(priority)
         self.rejected = 0
+        self._recv_logged_at = None   # (5 dec.) la derniere erreur de lecture ecrite au journal
         self.standby = False          # un autre script sert : on attend, sans socket
         self.closed = False           # disconnect : plus jamais de reprise
         self._reg = registry if isinstance(registry, dict) else shared_registry()
@@ -266,8 +271,15 @@ class LocalChannel(object):
                 if c in RESET:
                     n += 1
                     continue
+                if c in TOO_BIG:
+                    self.rejected += 1          # (5 dec., audit P2-7 c) avant tout jeton : rien au journal
+                    n += 1
+                    continue
                 if c not in WOULD_BLOCK:
-                    self._log("recv: %s" % e)
+                    now = self._now()
+                    if self._recv_logged_at is None or now - self._recv_logged_at >= RECV_LOG_EVERY:
+                        self._recv_logged_at = now
+                        self._log("recv: %s" % e)
                 return n
             n += 1
             reply = self.accept(raw, addr)
