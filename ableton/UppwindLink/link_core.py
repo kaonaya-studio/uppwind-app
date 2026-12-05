@@ -62,7 +62,7 @@ OUT_PER_TICK = 16           # morceaux SysEx par appel de tick (update_display :
 # le recoller). 512 : quatre pages de LIST d'avance, et un message de MAX_CHUNKS (128) passe toujours dans une file vide.
 OUT_MAX = 512
 OUT_WARN_EVERY = 10.0       # s entre deux lignes « file pleine » au journal de Live
-CODE_EVERY = 20.0           # (24 nov.) le code redit au plus toutes les 20 s (barre d'etat de Live ; 5 dec. : plus Log.txt)
+CODE_EVERY = 20.0           # (24 nov.) le code redit au plus toutes les 20 s (barre d'etat de Live ; 5 dec. : jamais Log.txt)
 AUTH_LOG_EVERY = 10.0       # (24 nov.) les refus au journal : une ligne toutes les 10 s au plus
 # (5 dec., audit P2-7 d) les offres des derniers HELLO par MIDI gardees : un HELLO d'un inconnu n'efface plus celle du
 # studio, que son AUTH trouve encore

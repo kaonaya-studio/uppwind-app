@@ -1199,8 +1199,8 @@ def an_oversized_datagram_is_refused_without_a_log_line():
     # autres erreurs : une ligne au plus toutes les 10 s
     import socket
     logs, t = [], [500.0]
-    ch = ECH.LocalChannel(lambda q: {"ok": True}, log=logs.append, port=0, path=os.devnull, registry={},
-                          now=lambda: t[0])
+    ch = ECH.LocalChannel(lambda q: {"ok": True}, log=logs.append, port=0, path=os.path.join(TMP, "big.json"),
+                          registry={}, now=lambda: t[0])
     ch.sock = FakeSock([OSError(10040, "message too long")] * 40)
     got = ch.poll()
     assert got == ECH.PER_POLL and ch.rejected == ECH.PER_POLL and not logs, (got, ch.rejected, logs)
@@ -1238,16 +1238,19 @@ def an_oversized_datagram_is_refused_without_a_log_line():
                 assert size > ECH.MAX_IN, "no big datagram could be sent"
         ok = ('{"token": "%s", "id": 5, "cmd": "HELLO"}' % ch.token).encode()
         cli.sendto(ok, ("127.0.0.1", ch.port))
-        cli.settimeout(3.0)
+        cli.setblocking(False)
         import time as _t
-        end = _t.time() + 3.0
-        while ch.rejected == before and _t.time() < end:
+        end, reply = _t.time() + 5.0, None
+        while reply is None and _t.time() < end:
             ch.poll()
-        reply = json.loads(cli.recvfrom(65536)[0].decode("utf-8"))
+            try:
+                reply = json.loads(cli.recvfrom(65536)[0].decode("utf-8"))
+            except OSError:
+                _t.sleep(0.01)
         cli.close()
     finally:
         ch.close()
-    assert ch.rejected == before + 1 and reply["id"] == 5 and not logs, (size, ch.rejected, logs)
+    assert reply and reply["id"] == 5 and ch.rejected == before + 1 and not logs, (size, ch.rejected, reply, logs)
 
 
 @test
