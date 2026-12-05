@@ -31,3 +31,5 @@ Only the latest release gets security fixes.
 ## Before you share a log or a console output
 
 The companion never writes the pairing code to its background log. Its console window shows the code once, so that you can copy it: remove any line starting with `UWC2-` (or `UWC-`, older companions) before you paste console output anywhere. Logs also contain the names of your plugins and tracks.
+
+When the FL Studio script was installed by hand (not by the companion), FL's Script output shows the MIDI link code once each time FL starts, on a line starting with `MIDI link code for this FL session`. Remove that line before you share the Script output. The line stays on purpose: FL's hint bar clears as soon as the mouse moves, so the Script output is the only place where the code can be copied.
