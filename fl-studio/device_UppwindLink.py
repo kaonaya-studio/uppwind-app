@@ -99,7 +99,8 @@ import ui
 
 import uwlink_protocol as P
 
-SCRIPT_VERSION = "1.5.0"  # (24 nov.) 1.5.0 : le chemin MIDI authentifie ; 1.4.1 : PARAM_SET lie ou suivi, file bornee
+SCRIPT_VERSION = "1.5.1"  # (5 dec.) 1.5.1 : le code ne part plus sur le port de retour (audit P2-7) ; (24 nov.) 1.5.0 :
+# le chemin MIDI authentifie ; 1.4.1 : PARAM_SET lie ou suivi, file bornee
 TAG = "[Uppwind Link]"
 DAW_NAME = "FL Studio"
 CAPS = ["list", "bind", "set", "audition", "tempo", "notes", "editor", "params", "auth"]
@@ -123,7 +124,12 @@ OUT_WARN_EVERY = 10.0       # s entre deux lignes « file pleine » au Script ou
 # (24 nov., 1.5.0) l'authentification : le code redit au plus toutes les CODE_EVERY ; les refus au journal au plus une
 # ligne toutes les AUTH_LOG_EVERY (une rafale ne noie pas le Script output)
 CODE_EVERY = 20.0
+# (5 dec., audit P2-7) le debut du texte de la barre d'aide quand elle montre le code : PARAM_CHANGED ne la joint jamais
+CODE_HINT = "Uppwind Link code"
 AUTH_LOG_EVERY = 10.0
+# (5 dec., audit P2-7 d) les offres des derniers HELLO gardees : un HELLO d'un inconnu n'efface plus celle du studio,
+# que son AUTH trouve encore
+AUTH_OFFERS = 4
 # (24 nov., relecture) un AUTH juste sur une session deja ouverte ne remet plus le DAW a zero : les liens restent, et
 # ceux que le studio ne reprend pas (BIND) dans STALE_AFTER s sont defaits (un onglet ferme, un autre projet)
 STALE_AFTER = 10.0
@@ -225,12 +231,13 @@ class _State(object):
         self.pw_at = 0.0
         self.pw_sig = None
         # (24 nov., 1.5.0) l'authentification : le secret (15 octets), d'ou il vient ('companion' : uwl_secret.py ;
-        # 'session' : tire au lancement), son kid ; l'offre en cours (HELLO -> {n, t, caps}) ; la cle de la session et le
-        # dernier compteur accepte ; quand le code a ete dit, quand un refus a ete dit (et combien depuis)
+        # 'session' : tire au lancement), son kid ; les offres en cours (HELLO -> [{n, t, caps}], les AUTH_OFFERS
+        # dernieres, 5 dec.) ; la cle de la session et le dernier compteur accepte ; quand le code a ete dit, quand un
+        # refus a ete dit (et combien depuis)
         self.secret = b""
         self.secret_from = ""
         self.kid = ""
-        self.offer = None
+        self.offers = []
         self.key = None
         self.ctr = 0
         self.code_said_at = -1e9
@@ -501,7 +508,7 @@ def _say_code(now, force=False):
         _log("MIDI link code for this FL session: %s -- paste it in Uppwind Studio (Settings > Uppwind Link, step 4). "
              "It changes each time FL starts; the Uppwind Link companion installs a script that keeps one." % code)
     try:
-        ui.setHintMsg("Uppwind Link code: %s" % code)
+        ui.setHintMsg("%s: %s" % (CODE_HINT, code))
     except Exception:
         pass
 
@@ -526,11 +533,12 @@ def _hello(req, d):
         _refuse(req, NO_SECRET, "no code")
         return
     n = P.new_nonce(S.secret)
-    S.offer = {"n": n, "t": now, "caps": list(d.get("caps", []))}
+    caps = list(d.get("caps", []))
+    S.offers = S.offers[-(AUTH_OFFERS - 1):] + [{"n": n, "t": now, "caps": caps}]
     ack = {"v": P.LINK_VERSION, "daw": DAW_NAME, "dawVersion": _daw_version(), "caps": list(CAPS),
            "auth": {"kid": S.kid, "n": n}}
     _send(P.HELLO_ACK, req, ack)
-    if "auth" not in S.offer["caps"]:
+    if "auth" not in caps:
         _say(("old-studio",), "this Uppwind Studio does not know the MIDI link code yet: reload its page.")
     else:
         _say_code(now)          # (24 nov., relecture) seulement a un studio qui sait le demander
@@ -539,17 +547,25 @@ def _hello(req, d):
 def _auth(req, d):
     """AUTH juste : la session s'ouvre (ce que faisait HELLO avant le 24 nov.) ; sinon ERROR auth."""
     now = _now()
-    o, S.offer = S.offer, None
     if len(S.secret) != P.SECRET_BYTES:
         _refuse(req, NO_SECRET, "no code")
         return
-    if o is None or (now - o["t"]) * 1000.0 > P.AUTH_PENDING_MS:
+    # (5 dec., audit P2-7 d) l'AUTH essaie chaque offre encore valable et consomme celle qui correspond ; un AUTH faux
+    # n'en consomme aucune : un inconnu n'annule pas la poignee de main du studio
+    S.offers = [x for x in S.offers if (now - x["t"]) * 1000.0 <= P.AUTH_PENDING_MS]
+    if not S.offers:
         _refuse(req, "Connect again (HELLO first).", "AUTH without HELLO")
         return
-    if not P.proof_ok(d["p"], P.studio_proof(S.secret, o["n"], d["n"])):
+    o = None
+    for x in reversed(S.offers):
+        if P.proof_ok(d["p"], P.studio_proof(S.secret, x["n"], d["n"])):
+            o = x
+            break
+    if o is None:
+        # (5 dec., audit P2-7) le code n'est plus redit ici : un mauvais AUTH ne doit rien apprendre de plus
         _refuse(req, "Wrong MIDI link code: paste the code shown in FL (%s)." % WHERE_CODE, "wrong code")
-        _say_code(now)
         return
+    S.offers.remove(o)
     if S.key is not None:
         # (24 nov., relecture) une session existait : on change de cle sans rendre le mix. Le studio relie ses pistes
         # (BIND) ; un slot qu'il ne reprend pas tombe apres STALE_AFTER s (OnIdle). Les notes tenues sont relachees.
@@ -807,6 +823,14 @@ def _param_watch(i):
             pass
 
 
+def _hint_shows_code(hint, now):
+    """(5 dec., audit P2-7) PARAM_CHANGED part sans signature : jamais la barre d'aide quand elle peut montrer le code
+    (son texte, ou moins de CODE_EVERY s depuis que _say_code l'y a mis)."""
+    if hint.startswith(CODE_HINT) or now - S.code_said_at < CODE_EVERY:
+        return True
+    return S.secret_from == "session" and len(S.secret) == P.SECRET_BYTES and P.code_of(S.secret) in hint
+
+
 def _param_check(now):
     i = S.pw
     if i is None or now - S.pw_at < PARAM_EVERY:
@@ -834,7 +858,7 @@ def _param_check(now):
             hint = str(ui.getHintMsg() or "").strip()
         except Exception:
             hint = ""
-        if hint:
+        if hint and not _hint_shows_code(hint, now):
             data["hint"] = hint[:80]
         _send(P.PARAM_CHANGED, 0, data)
 
@@ -1345,6 +1369,10 @@ def _dispatch(cmd, req, data):
             _error(0, P.ERR_UNSUPPORTED, "Link the instrument at position %d to a track in Uppwind Studio first."
                    % (d["id"] + 1))
             return
+        # (5 dec., audit P2-7) un parametre que le plugin n'a pas : refuse
+        if d["p"] >= _param_count(d["id"]):
+            _error(0, P.ERR_NOT_FOUND, "The plugin at position %d has no parameter %d." % (d["id"] + 1, d["p"]))
+            return
         _param_set(d["id"], d["p"], d["v"])
     elif cmd == P.PARAM_WATCH:
         i = d.get("id")
@@ -1525,8 +1553,8 @@ def OnIdle():
         now = _now()
         if S.editor is not None:
             _show_editor()
-        if S.pw is not None:
-            _param_check(now)
+        if S.pw is not None and S.key is not None:
+            _param_check(now)       # (5 dec., audit P2-7) seulement une session ouverte
         if S.stale:
             _drop_stale(now)
         _flush()

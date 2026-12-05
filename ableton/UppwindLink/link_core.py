@@ -62,8 +62,11 @@ OUT_PER_TICK = 16           # morceaux SysEx par appel de tick (update_display :
 # le recoller). 512 : quatre pages de LIST d'avance, et un message de MAX_CHUNKS (128) passe toujours dans une file vide.
 OUT_MAX = 512
 OUT_WARN_EVERY = 10.0       # s entre deux lignes « file pleine » au journal de Live
-CODE_EVERY = 20.0           # (24 nov.) le code redit au plus toutes les 20 s (barre d'etat de Live et Log.txt)
+CODE_EVERY = 20.0           # (24 nov.) le code redit au plus toutes les 20 s (barre d'etat de Live ; 5 dec. : jamais Log.txt)
 AUTH_LOG_EVERY = 10.0       # (24 nov.) les refus au journal : une ligne toutes les 10 s au plus
+# (5 dec., audit P2-7 d) les offres des derniers HELLO par MIDI gardees : un HELLO d'un inconnu n'efface plus celle du
+# studio, que son AUTH trouve encore
+AUTH_OFFERS = 4
 # (24 nov., relecture) un AUTH juste sur une session MIDI deja ouverte ne remet plus Live a zero : les liens restent, et
 # ceux que le studio ne reprend pas (BIND) dans STALE_AFTER s sont defaits (un onglet ferme, un autre projet)
 STALE_AFTER = 10.0
@@ -77,6 +80,7 @@ INSTRUMENT = 1             # Live.Device.DeviceType.instrument
 PLUGIN_CLASSES = ("PluginDevice", "AuPluginDevice", "Vst3PluginDevice", "PluginDevice3")
 PLUGIN_FOLDERS = ("vst", "vst2", "vst3", "audio units", "au", "plug-ins", "plugins", "clap")
 MAX_PLUGINS = 4000
+PLUGIN_CACHE_S = 5.0        # (5 dec., audit P2-7 e) PLUGINS start=0 relit le navigateur de Live au plus toutes les 5 s
 ROUTING_HINT = ("Live does not offer the 'Uppwind Link' MIDI input on this track: in Preferences > "
                 "Link, Tempo & MIDI, switch 'Track' on for the Uppwind Link input port.")
 
@@ -148,11 +152,11 @@ class LinkCore(object):
             self.secret = bytes(secret) if secret else P.random_bytes(P.SECRET_BYTES)
         self.secret_from = secret_from or ("session" if not secret else "file")
         self.kid = P.key_id(self.secret) if self.secret else ""
-        self.code_logged = False     # (relecture) un code de ce lancement seulement, en entier au journal une fois
+        self.code_logged = False     # (relecture) un code de ce lancement seulement : son id au journal, une fois
         self.stale = {}              # (relecture) slot d'avant un nouvel AUTH -> l'heure ou il tombe s'il n'est pas repris
         self.rx_signed = False       # (relecture) le message en cours venait-il de la session (signe, ou le compagnon)
         self._show = show or (lambda m: None)
-        self.offer = None            # HELLO par MIDI -> {n, t, caps}
+        self.offers = []             # HELLO par MIDI -> [{n, t, caps}], les AUTH_OFFERS derniers (5 dec.)
         self.key = None              # la cle de la session MIDI (None : aucune commande MIDI n'est obeie)
         self.ctr = 0
         self.code_said_at = -1e9
@@ -178,6 +182,7 @@ class LinkCore(object):
         self.orig = {}               # cle -> (volume, pan, mute)
         self.added = set()           # cles des pistes creees par ADD (les seules que REMOVE supprime)
         self.plugin_cache = None
+        self.plugin_cache_at = -1e9  # (5 dec.) quand le navigateur a ete lu
         self.last_poll = 0.0
         self.list_sig = None
         # le tempo : ce que le studio sait faire (HELLO.caps) ; le tempo de Live tel que le studio le
@@ -714,6 +719,7 @@ class LinkCore(object):
         if self.plugin_cache is not None:
             return self.plugin_cache
         out = []
+        self.plugin_cache_at = self._now()
         b = self._browser()
         if b is None:
             self.plugin_cache = out
@@ -1102,9 +1108,9 @@ class LinkCore(object):
 
     # -- (24 nov.) L'authentification du chemin MIDI ------------------------------------------------------------
     def say_code(self, force=False):
-        """(24 nov., relecture) force : au lancement, le journal seulement, et jamais un code qui dure (celui du
-        compagnon, celui de ~/.uppwind-link-midi.json) : seulement son id. Sinon (un studio le demande) : la barre
-        d'etat de Live, au plus toutes les CODE_EVERY ; jamais celui du compagnon, qui le donne lui-meme au studio."""
+        """(24 nov., relecture) force : au lancement, le journal seulement, et jamais le code : seulement son id
+        (5 dec., audit P2-7 g : celui de ce lancement aussi). Sinon (un studio le demande) : la barre d'etat de Live,
+        au plus toutes les CODE_EVERY ; jamais celui du compagnon, qui le donne lui-meme au studio."""
         if force:
             if self.secret_from == "companion":
                 self._log("MIDI link code: the one the Uppwind Link companion installed (id %s); Uppwind Studio gets it "
@@ -1117,8 +1123,8 @@ class LinkCore(object):
                           % self.kid)
             elif not self.code_logged:
                 self.code_logged = True
-                self._log("MIDI link code for this Live session: %s -- paste it in Uppwind Studio (it changes each "
-                          "time Live starts: this script could not keep it)" % P.code_of(self.secret))
+                self._log("MIDI link code id %s: Live's status bar shows the code when Uppwind Studio asks for it (it "
+                          "changes each time Live starts: this script could not keep it)" % self.kid)
             return
         if self.secret_from not in ("file", "session"):
             return
@@ -1191,17 +1197,24 @@ class LinkCore(object):
 
     def auth(self, req, d):
         now = self._now()
-        o, self.offer = self.offer, None
         if len(self.secret) != P.SECRET_BYTES:
             self.refuse(req, NO_SECRET, "no code")
             return
-        if o is None or (now - o["t"]) * 1000.0 > P.AUTH_PENDING_MS:
+        # (5 dec., audit P2-7 d) l'AUTH essaie chaque offre encore valable et consomme celle qui correspond ; un AUTH
+        # faux n'en consomme aucune (un inconnu n'annule pas la poignee de main du studio) et ne redit pas le code
+        self.offers = [x for x in self.offers if (now - x["t"]) * 1000.0 <= P.AUTH_PENDING_MS]
+        if not self.offers:
             self.refuse(req, "Connect again (HELLO first).", "AUTH without HELLO")
             return
-        if not P.proof_ok(d["p"], P.studio_proof(self.secret, o["n"], d["n"])):
+        o = None
+        for x in reversed(self.offers):
+            if P.proof_ok(d["p"], P.studio_proof(self.secret, x["n"], d["n"])):
+                o = x
+                break
+        if o is None:
             self.refuse(req, "Wrong MIDI link code: paste the code shown in Live's status bar.", "wrong code")
-            self.say_code()
             return
+        self.offers.remove(o)
         self.open_session(o["caps"], keep=self.key is not None and self.transport == "midi")
         self.key = P.session_key(self.secret, o["n"], d["n"])
         self.ctr = 0
@@ -1232,12 +1245,13 @@ class LinkCore(object):
                 self.refuse(req, NO_SECRET, "no code")
                 return
             n = P.new_nonce(self.secret)
-            self.offer = {"n": n, "t": self._now(), "caps": list(d.get("caps", []))}
+            caps = list(d.get("caps", []))
+            self.offers = self.offers[-(AUTH_OFFERS - 1):] + [{"n": n, "t": self._now(), "caps": caps}]
             self.send(P.HELLO_ACK, req, self._hello_ack({"auth": {"kid": self.kid, "n": n}}))
-            if "auth" not in self.offer["caps"] and not self.old_said:
+            if "auth" not in caps and not self.old_said:
                 self.old_said = True
                 self._log("this Uppwind Studio does not know the MIDI link code yet: reload its page")
-            if "auth" in self.offer["caps"]:
+            if "auth" in caps:
                 self.say_code()                # (relecture) seulement a un studio qui sait le demander
         elif cmd == P.AUTH:
             self.auth(req, d)
@@ -1278,8 +1292,8 @@ class LinkCore(object):
                 return
             self.set(d)
         elif cmd == P.PLUGINS:
-            if d.get("start", 0) == 0:
-                self.plugin_cache = None             # une nouvelle liste : on relit le navigateur
+            if d.get("start", 0) == 0 and self._now() - self.plugin_cache_at > PLUGIN_CACHE_S:
+                self.plugin_cache = None             # une nouvelle liste : on relit le navigateur (5 dec. : 5 s apres)
             self.send(P.PLUGINS_REPLY, req, self.plugins_page(d.get("start", 0)))
         elif cmd == P.ADD:
             item, err = self.add(d["plugin"], d.get("name"))

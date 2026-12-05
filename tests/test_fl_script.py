@@ -484,22 +484,60 @@ def nothing_is_obeyed_without_the_code():
     r.advance(0.2)
     assert not r.s.S.binds and r.w.params == [] and r.w.tempo == 140000 and r.s.S.editor is None
     assert r.s.S.pw is None and not r.w.chans[1]["muted"]
-    # un mauvais code : AUTH refuse, pas de session ; le code est redit au Script output
+    # un mauvais code : AUTH refuse, pas de session
     r.advance(r.s.CODE_EVERY + 1, idle=False)                         # le code se redit au plus toutes les 20 s
     n = len(r.printed)
     _c, _q, d = r.ask(P.HELLO, {"v": 1, "caps": ["auth"]})
+    assert P.code_of(r.s.S.secret) in r.w.hints[-1], r.w.hints       # HELLO (cap 'auth') : la barre d'aide le dit
+    hints = len(r.w.hints)
+    r.s.S.code_said_at = -1e9                                         # (5 dec., audit P2-7) meme hors de la limite...
     wrong = P.secret_of("AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
     ns = P.new_nonce()
     rep = attacker(r, P.AUTH, {"n": ns, "p": P.studio_proof(wrong, d["auth"]["n"], ns)}, req=8)
     assert rep[0][0] == P.ERROR and rep[0][2]["code"] == P.ERR_AUTH and "Wrong MIDI link code" in rep[0][2]["msg"], rep
     assert r.s.S.key is None and not r.s.S.session
-    # (relecture) la barre d'aide le redit ; le Script output ne l'a ecrit qu'une fois, au lancement
-    assert P.code_of(r.s.S.secret) in r.w.hints[-1], r.w.hints
+    # ... un mauvais AUTH ne le redit plus ; le Script output ne l'a ecrit qu'une fois, au lancement
+    assert len(r.w.hints) == hints, r.w.hints
     assert len([m for m in r.printed if P.code_of(r.s.S.secret) in m]) == 1, r.printed
-    # l'offre ne vaut qu'une fois : rejouer un AUTH juste apres un echec ne marche pas non plus
+    # (5 dec., audit P2-7 d) un AUTH faux ne consomme pas l'offre : l'AUTH juste du studio passe encore ; l'offre ne
+    # vaut qu'une fois : le meme AUTH rejoue ensuite est refuse
     good = P.studio_proof(r.s.S.secret, d["auth"]["n"], ns)
     rep = attacker(r, P.AUTH, {"n": ns, "p": good}, req=9)
-    assert rep[0][2]["code"] == P.ERR_AUTH and r.s.S.key is None, rep
+    assert rep[0][0] == P.AUTH_ACK and r.s.S.key is not None, rep
+    key = r.s.S.key
+    rep = attacker(r, P.AUTH, {"n": ns, "p": good}, req=10)
+    assert rep[0][2]["code"] == P.ERR_AUTH and r.s.S.key == key, rep
+
+
+@test
+def a_strangers_hello_does_not_cancel_the_studios_handshake():
+    # (5 dec., audit P2-7 d) une seule offre etait gardee, ecrasee par tout HELLO : celui d'un inconnu, entre le HELLO
+    # du studio et son AUTH, faisait echouer l'AUTH. Les AUTH_OFFERS dernieres sont gardees
+    r = Rig()
+    _c, _q, d = r.ask(P.HELLO, {"v": 1, "caps": ["auth"]})
+    first = d["auth"]["n"]
+    attacker(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=40)
+    assert len(r.s.S.offers) == 2
+    ns = P.new_nonce()
+    cmd, _q, ack = r.ask(P.AUTH, {"n": ns, "p": P.studio_proof(r.s.S.secret, first, ns)})
+    assert cmd == P.AUTH_ACK and r.s.S.session, (cmd, ack)
+    r.key, r.ctr = P.session_key(r.s.S.secret, first, ns), 0
+    assert r.ask(P.PING, {"t": 1})[0] == P.PONG
+    # AUTH_OFFERS HELLO de plus : la plus ancienne tombe ; une offre trop vieille aussi
+    _c, _q, d = r.ask(P.HELLO, {"v": 1, "caps": ["auth"]})
+    old = d["auth"]["n"]
+    for i in range(r.s.AUTH_OFFERS):
+        attacker(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=41 + i)
+    assert len(r.s.S.offers) == r.s.AUTH_OFFERS
+    ns = P.new_nonce()
+    rep = attacker(r, P.AUTH, {"n": ns, "p": P.studio_proof(r.s.S.secret, old, ns)}, req=50)
+    assert rep[0][2]["code"] == P.ERR_AUTH and "Wrong" in rep[0][2]["msg"], rep
+    r.advance(P.AUTH_PENDING_MS / 1000.0 + 1, idle=False)
+    _c, _q, d = attacker(r, P.HELLO, {"v": 1, "caps": ["auth"]}, req=51)[0]
+    assert len(r.s.S.offers) == r.s.AUTH_OFFERS
+    ns = P.new_nonce()
+    rep = attacker(r, P.AUTH, {"n": ns, "p": P.studio_proof(r.s.S.secret, d["auth"]["n"], ns)}, req=52)
+    assert rep[0][0] == P.AUTH_ACK and len(r.s.S.offers) == 0, rep
 
 
 @test
@@ -738,6 +776,7 @@ def the_output_queue_is_bounded_under_a_burst_of_list():
 @test
 def param_watch_pushes_what_moved_in_the_plugin_window_with_the_hint():
     r = params_rig()
+    r.advance(r.s.CODE_EVERY + 1)        # (5 dec.) le HELLO a mis le code dans la barre d'aide : pas de hint avant
     r.send(P.PARAM_WATCH, {"id": 1}, req=0)
     assert pushed(r) == []
     # l'utilisateur tourne Delay Wet dans la fenetre de TAL : FL dit HW_Dirty_ControlValues, la barre d'aide le nomme
@@ -793,6 +832,78 @@ def param_watch_follows_its_channel_when_the_rack_changes():
     r.advance(0.05)
     out = [d for c, d in pushed(r) if c == P.PARAM_CHANGED]
     assert out == [{"id": 2, "items": [{"p": 70, "v": 0.6}]}], out
+
+
+# -- 5 dec. (audit P2-7) : le code du lien MIDI ne part jamais sur le port de retour --------------------------------
+@test
+def a_param_changed_right_after_the_code_is_shown_carries_no_hint():
+    r = params_rig()
+    r.advance(r.s.CODE_EVERY + 1)
+    r.send(P.PARAM_WATCH, {"id": 1}, req=0)
+    pushed(r)
+    # le code vient d'etre dit (un HELLO de n'importe qui) ; la barre d'aide le montre, l'utilisateur tourne un bouton
+    r.s._say_code(r.w.t)
+    r.w.hint = r.w.hints[-1]
+    code = P.code_of(r.s.S.secret)
+    assert code in r.w.hint, r.w.hint
+    r.w.chans[1]["pv"][70] = 0.444
+    r.s.OnRefresh(4096)
+    r.advance(0.05)
+    out = pushed(r)
+    assert out == [(P.PARAM_CHANGED, {"id": 1, "items": [{"p": 70, "v": 0.444}]})], out
+    # dans la fenetre de CODE_EVERY, meme un autre texte ne part pas (la barre d'aide a pu changer entre-temps)
+    r.w.hint = "FX Delay Dry / Wet: 0.50"
+    r.w.chans[1]["pv"][70] = 0.5
+    r.s.OnRefresh(4096)
+    r.advance(0.05)
+    assert pushed(r) == [(P.PARAM_CHANGED, {"id": 1, "items": [{"p": 70, "v": 0.5}]})]
+    # hors de la fenetre, la barre d'aide qui montre encore le code : toujours pas
+    r.advance(r.s.CODE_EVERY + 1)
+    pushed(r)
+    for text in (r.w.hints[-1], "  " + r.w.hints[-1], "Last: " + code):
+        r.w.hint = text
+        r.w.chans[1]["pv"][70] = round(r.w.chans[1]["pv"][70] + 0.1, 4)
+        r.s.OnRefresh(4096)
+        r.advance(0.05)
+        out = pushed(r)
+        assert len(out) == 1 and "hint" not in out[0][1], (text, out)
+    # un texte ordinaire, hors de la fenetre : le nom du parametre part, comme avant
+    r.w.hint = "FX Delay Dry / Wet: 0.90"
+    r.w.chans[1]["pv"][70] = 0.9
+    r.s.OnRefresh(4096)
+    r.advance(0.05)
+    assert pushed(r) == [(P.PARAM_CHANGED, {"id": 1, "items": [{"p": 70, "v": 0.9}],
+                                           "hint": "FX Delay Dry / Wet: 0.90"})]
+
+
+@test
+def without_a_session_nothing_is_pushed_for_a_watched_plugin():
+    def setup(w):
+        w.add("TAL", "TAL U-No-LX-V2", vst=True, pnames={70: "FX Delay Dry / Wet"})
+    r = Rig(setup=setup)
+    r.s._param_watch(0)                  # suivi sans session (PARAM_WATCH lui-meme doit etre signe)
+    r.advance(r.s.CODE_EVERY + 1)
+    r.w.sent = []
+    r.w.hint = "FX Delay Dry / Wet: 0.44"
+    r.w.chans[0]["pv"][70] = 0.444
+    r.s.OnRefresh(4096)
+    r.advance(r.s.PARAM_POLL + 0.5)
+    assert r.s.S.key is None and r.replies() == [], r.w.sent
+
+
+@test
+def param_set_refuses_a_parameter_the_plugin_does_not_have():
+    r = params_rig()
+    r.bind(1, 2)                         # FLEX : 40 parametres dans le faux FL
+    r.replies()
+    r.send(P.PARAM_SET, {"id": 2, "p": 40, "v": 0.5}, req=0)
+    r.send(P.PARAM_SET, {"id": 2, "p": P.PARAM_MAX, "v": 0.5}, req=0)
+    out = r.replies()
+    assert [(c, d["code"]) for c, q, d in out] == [(P.ERROR, P.ERR_NOT_FOUND)] * 2, out
+    assert r.w.params == [], r.w.params
+    r.send(P.PARAM_SET, {"id": 2, "p": 39, "v": 0.5}, req=0)
+    r.replies()
+    assert r.w.params == [(2, 39, 0.5)], r.w.params
 
 
 @test
