@@ -2,7 +2,11 @@
 
 Earlier versions: see the notes of each GitHub release.
 
-## Unreleased
+## 0.4.20
+
+- **The native windows are dark again, in the Uppwind look.** The setup, status and uninstall windows use the Studio's violet-black background, lavender text, a dark title bar and dark scroll bars (0.4.19 drew them light, with Windows' default colours).
+- **The Uppwind Link wordmark** is back in the windows: UPPWIND in bold and LINK in Light, in capitals, stretched like the site's logo (Helvetica Neue LT Std when it is installed, Segoe UI otherwise); large on the setup window, small in every header. The texts of the windows use Helvetica Neue LT Std too when the machine has it.
+- **Buttons** are drawn with a gradient, a light edge and, for the main action and for Uninstall, a soft halo; they lighten while pressed.
 
 - **Script backups keep no Python cache.** When the companion updates or removes a DAW script, the copy in `backups\` leaves out every `__pycache__` folder and `.pyc`/`.pyo` file, at any depth (`__pycache__\uwl_secret.*.pyc` held the MIDI link code, which the backups already left out as `uwl_secret.py`); the check that the copy is complete counts the same way on both sides. Python rebuilds the cache. Backups made by earlier versions lose theirs too: at start, the companion removes that cache from the script backups (`backups\ableton-…`, `backups\fl-…`; never the FL settings backups, never through a link, never during an installer trial) and writes how many files in `companion.log`.
 - **Live script 1.4.1 and FL Studio script 1.5.1: a stranger's `HELLO` no longer cancels the studio's MIDI handshake.** Each script keeps the offers of the last 4 `HELLO` and an `AUTH` uses the one it matches; a wrong `AUTH` uses none and no longer shows the code again. Live's script also: a datagram too large for its local channel is refused without a `Log.txt` line (Windows wrote one per datagram), other read errors are logged at most once every 10 s; a new plugin list reads Live's browser at most every 5 s; a code drawn for one launch only is no longer written to `Log.txt`, only its id.

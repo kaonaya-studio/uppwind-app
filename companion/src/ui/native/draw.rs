@@ -27,20 +27,24 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
 }
 
-const PAGE_BG: COLORREF = rgb(246, 246, 249);
-const CARD_BG: COLORREF = rgb(255, 255, 255);
-const CARD_LINE: COLORREF = rgb(222, 222, 230);
-const INK: COLORREF = rgb(24, 24, 30);
-const GREY: COLORREF = rgb(96, 96, 108);
-const ACCENT: COLORREF = rgb(91, 33, 182);
-const DANGER: COLORREF = rgb(190, 30, 45);
-const CODE_BG: COLORREF = rgb(236, 236, 242);
+const PAGE_BG: COLORREF = rgb(12, 8, 22);
+const CARD_BG: COLORREF = rgb(22, 16, 38);
+const CARD_LINE: COLORREF = rgb(52, 44, 72);
+const INK: COLORREF = rgb(236, 230, 247);
+const GREY: COLORREF = rgb(185, 176, 204);
+/// le neon violet du site : texte des liens et des coches
+const ACCENT: COLORREF = rgb(197, 155, 255);
+/// le fond des boutons principaux
+const NEON: COLORREF = rgb(155, 77, 255);
+const DANGER: COLORREF = rgb(255, 94, 122);
+const DANGER_FILL: COLORREF = rgb(190, 30, 45);
+const CODE_BG: COLORREF = rgb(8, 5, 16);
 
 fn tone_ink(t: Tone) -> COLORREF {
     match t {
         Tone::Plain => GREY,
-        Tone::Ok => rgb(21, 128, 61),
-        Tone::Warn => rgb(161, 98, 7),
+        Tone::Ok => rgb(79, 227, 154),
+        Tone::Warn => rgb(255, 192, 77),
         Tone::Bad => DANGER,
         Tone::Neon => ACCENT,
     }
@@ -48,11 +52,11 @@ fn tone_ink(t: Tone) -> COLORREF {
 
 fn tone_bg(t: Tone) -> COLORREF {
     match t {
-        Tone::Plain => rgb(238, 238, 243),
-        Tone::Ok => rgb(232, 246, 237),
-        Tone::Warn => rgb(254, 243, 219),
-        Tone::Bad => rgb(253, 232, 232),
-        Tone::Neon => rgb(241, 235, 255),
+        Tone::Plain => rgb(34, 28, 50),
+        Tone::Ok => rgb(20, 44, 38),
+        Tone::Warn => rgb(46, 36, 22),
+        Tone::Bad => rgb(48, 22, 34),
+        Tone::Neon => rgb(36, 22, 62),
     }
 }
 
@@ -67,6 +71,9 @@ pub struct Fonts {
     lede: HFONT,
     mono: HFONT,
     brand: HFONT,
+    brand_light: HFONT,
+    hero: HFONT,
+    hero_light: HFONT,
 }
 
 impl Fonts {
@@ -75,7 +82,46 @@ impl Fonts {
         let f = |px: f32, weight: i32, face: PCWSTR| unsafe {
             CreateFontW(-(px * scale).round() as i32, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face)
         };
-        let ui = w!("Segoe UI");
+        // la typo du site (Helvetica Neue LT Std) quand la machine l'a, sinon Segoe UI
+        let ui = unsafe {
+            let dc = GetDC(None);
+            let probe = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("HelveticaNeueLT Std"));
+            let old = SelectObject(dc, probe.into());
+            let mut name = [0u16; 64];
+            let n = GetTextFaceW(dc, Some(&mut name)) as usize;
+            SelectObject(dc, old);
+            let _ = DeleteObject(probe.into());
+            ReleaseDC(None, dc);
+            if String::from_utf16_lossy(&name[..n.min(63)]).starts_with("HelveticaNeue") { w!("HelveticaNeueLT Std") } else { w!("Segoe UI") }
+        };
+        // le logo : capitales etirees (115 % de large, 90 % de haut) comme .uw-word du site
+        // la Helvetica Neue LT Std de la machine (« UW Helvetica LT » du site : Bd = gras, Lt = Light) ;
+        // sans elle, Segoe UI. Etiree a 115 % de large, 90 % de haut comme .at-brand.
+        let stretched = |px: f32, light: bool| unsafe {
+            let faces: [PCWSTR; 2] = if light { [w!("HelveticaNeueLT Std Lt"), w!("Segoe UI Light")] } else { [w!("HelveticaNeueLT Std"), w!("Segoe UI")] };
+            let weight = if light { 300 } else { 700 };
+            let make = |face: PCWSTR, h: i32, width: i32| CreateFontW(h, width, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face);
+            let dc = GetDC(None);
+            let mut face = faces[1];
+            let mut probe = make(faces[0], -(px * scale).round() as i32, 0);
+            let old = SelectObject(dc, probe.into());
+            let mut name = [0u16; 64];
+            let n = GetTextFaceW(dc, Some(&mut name)) as usize;
+            if String::from_utf16_lossy(&name[..n.min(63)]).eq_ignore_ascii_case(&String::from_utf16_lossy(faces[0].as_wide())) {
+                face = faces[0];
+            } else {
+                SelectObject(dc, old);
+                let _ = DeleteObject(probe.into());
+                probe = make(face, -(px * scale).round() as i32, 0);
+                SelectObject(dc, probe.into());
+            }
+            let mut tm = TEXTMETRICW::default();
+            let _ = GetTextMetricsW(dc, &mut tm);
+            SelectObject(dc, old);
+            ReleaseDC(None, dc);
+            let _ = DeleteObject(probe.into());
+            make(face, -(px * 0.9 * scale).round() as i32, (tm.tmAveCharWidth as f32 * if light { 1.26 } else { 1.15 }).round() as i32)
+        };
         Fonts {
             scale,
             normal: f(14.0, 400, ui),
@@ -85,14 +131,17 @@ impl Fonts {
             title: f(22.0, 600, ui),
             lede: f(15.0, 400, ui),
             mono: f(13.0, 400, w!("Consolas")),
-            brand: f(17.0, 700, ui),
+            brand: stretched(16.0, false),
+            brand_light: stretched(16.0, true),
+            hero: stretched(38.0, false),
+            hero_light: stretched(38.0, true),
         }
     }
 }
 
 impl Drop for Fonts {
     fn drop(&mut self) {
-        for f in [self.normal, self.bold, self.small, self.small_bold, self.title, self.lede, self.mono, self.brand] {
+        for f in [self.normal, self.bold, self.small, self.small_bold, self.title, self.lede, self.mono, self.brand, self.brand_light, self.hero, self.hero_light] {
             unsafe {
                 let _ = DeleteObject(f.into());
             }
@@ -108,6 +157,8 @@ struct Paint {
     /// un bouton dessine par nous : son allure
     kind: Option<Kind>,
     font: HFONT,
+    /// l'approche des lettres, en pixels (negative : le logo serre)
+    track: i32,
 }
 
 /// Un rectangle de fond (une carte, une note), en coordonnees du contenu.
@@ -206,6 +257,8 @@ impl Panel {
         }));
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(st.clone()) as isize);
+            // barre de defilement sombre
+            let _ = windows::Win32::UI::Controls::SetWindowTheme(hwnd, w!("DarkMode_Explorer"), PCWSTR::null());
         }
         Ok(Panel { hwnd, st })
     }
@@ -447,8 +500,41 @@ impl Lay<'_> {
     fn label(&mut self, t: &str, font: HFONT, ink: COLORREF, bg: COLORREF, x: i32, y: i32, w: i32) -> i32 {
         let (_, h) = self.size(font, t, w);
         // SS_NOPREFIX (les « & » restent) | SS_EDITCONTROL (les mots trop longs, un chemin, sont coupes)
-        self.add(w!("STATIC"), t, 0x0080 | 0x2000, RECT { left: x, top: y, right: x + w, bottom: y + h }, Paint { ink, bg, kind: None, font }, None);
+        self.add(w!("STATIC"), t, 0x0080 | 0x2000, RECT { left: x, top: y, right: x + w, bottom: y + h }, Paint { ink, bg, kind: None, font, track: 0 }, None);
         h
+    }
+
+    /// Le logo : UPPWIND en gras, LINK en Light (le mot du site), en capitales → sa hauteur.
+    fn brand(&mut self, big: bool, x: i32, y: i32, w: i32, bg: COLORREF) -> i32 {
+        let f = self.fonts;
+        let (bold, light) = if big { (f.hero, f.hero_light) } else { (f.brand, f.brand_light) };
+        let (track, gap, w1, w2) = self.brand_metrics(big);
+        let mut put = |me: &mut Self, t: &str, font: HFONT, tr: i32, bx: i32, bw: i32| {
+            let (_, h) = me.size(font, t, 100_000);
+            let _ = ();
+            me.add(w!("STATIC"), t, 0x0080 | 0x2000, RECT { left: bx, top: y, right: bx + bw, bottom: y + h }, Paint { ink: INK, bg, kind: None, font, track: tr }, None);
+            h
+        };
+        let h1 = put(self, "UPPWIND", bold, track, x, w1 + self.px(16));
+        let h2 = put(self, "LINK", light, 0, x + w1 + gap, (w - w1 - gap).max(w2));
+        h1.max(h2)
+    }
+
+    /// (approche d'UPPWIND, espace entre les deux mots, largeur d'UPPWIND, largeur de LINK) en pixels
+    fn brand_metrics(&self, big: bool) -> (i32, i32, i32, i32) {
+        let f = self.fonts;
+        let (bold, light, em) = if big { (f.hero, f.hero_light, 38.0) } else { (f.brand, f.brand_light, 16.0) };
+        // -0,04 em, et l'espace du site (0,28 em - 0,06 em de word-spacing) etiree a 115 %
+        let track = (-0.04 * em * f.scale).round() as i32;
+        let gap = (0.19 * em * 1.15 * f.scale).round() as i32;
+        let w1 = self.line_w(bold, "UPPWIND") + track * 7;
+        let w2 = self.line_w(light, "LINK") + self.px(6);
+        (track, gap, w1, w2)
+    }
+
+    fn brand_width(&self) -> i32 {
+        let (_, gap, w1, w2) = self.brand_metrics(false);
+        w1 + gap + w2
     }
 
     fn button_size(&self, label: &str, kind: Kind) -> (i32, i32) {
@@ -462,8 +548,8 @@ impl Lay<'_> {
 
     fn button(&mut self, label: &str, kind: Kind, disabled: bool, act: &Act, x: i32, y: i32, bg: COLORREF) -> (i32, i32) {
         let (w, h) = self.button_size(label, kind);
-        let style = WS_TABSTOP.0 | if kind == Kind::Normal { BS_PUSHBUTTON as u32 } else { BS_OWNERDRAW as u32 };
-        let h_ = self.add(w!("BUTTON"), label, style, RECT { left: x, top: y, right: x + w, bottom: y + h }, Paint { ink: INK, bg, kind: Some(kind), font: self.fonts.normal }, Some(act.clone()));
+        let style = WS_TABSTOP.0 | BS_OWNERDRAW as u32;
+        let h_ = self.add(w!("BUTTON"), label, style, RECT { left: x, top: y, right: x + w, bottom: y + h }, Paint { ink: INK, bg, kind: Some(kind), font: self.fonts.normal, track: 0 }, Some(act.clone()));
         if let (Some(b), true) = (h_, disabled) {
             unsafe {
                 let _ = EnableWindow(b, false);
@@ -507,7 +593,7 @@ impl Lay<'_> {
             Node::Small(t) if texts_too => fit(f.small, t, self.px(2)),
             Node::Text(t) if texts_too => fit(f.normal, t, self.px(2)),
             Node::Strong(t) if texts_too => fit(f.bold, t, self.px(2)),
-            Node::Brand(t) if texts_too => fit(f.brand, t, self.px(2)),
+            Node::Brand(_) if texts_too => { let bw = self.brand_width(); (bw <= avail).then_some(bw) }
             _ => None,
         }
     }
@@ -583,7 +669,8 @@ impl Lay<'_> {
     fn node(&mut self, n: &Node, x: i32, y: i32, w: i32, bg: COLORREF) -> i32 {
         let f = self.fonts;
         match n {
-            Node::Brand(t) => self.label(t, f.brand, INK, bg, x, y, w),
+            Node::Brand(_) => self.brand(false, x, y, w, bg),
+            Node::Title(t) if t == "Uppwind Link" => self.brand(true, x, y, w, bg),
             Node::Title(t) => self.label(t, f.title, INK, bg, x, y, w),
             Node::Lede(t) => self.label(t, f.lede, GREY, bg, x, y, w),
             Node::Text(t) => self.label(t, f.normal, INK, bg, x, y, w),
@@ -617,7 +704,7 @@ impl Lay<'_> {
             Node::Card { tone, off: _, kids } => {
                 let pad = self.px(12);
                 let c = if *tone == Tone::Neon { tone_bg(Tone::Neon) } else { CARD_BG };
-                let line = if *tone == Tone::Neon { rgb(196, 181, 253) } else { CARD_LINE };
+                let line = if *tone == Tone::Neon { rgb(110, 70, 190) } else { CARD_LINE };
                 let gap = self.px(6);
                 let create = self.create;
                 self.create = false;
@@ -634,7 +721,7 @@ impl Lay<'_> {
                 let h = th.max(self.px(20)) + self.px(2);
                 // BS_CHECKBOX (la case suit ce que dit le compagnon, pas le clic) | BS_MULTILINE
                 let style = WS_TABSTOP.0 | BS_CHECKBOX as u32 | BS_MULTILINE as u32;
-                let b = self.add(w!("BUTTON"), label, style, RECT { left: x, top: y, right: x + w, bottom: y + h }, Paint { ink: INK, bg, kind: None, font: f.bold }, Some(act.clone()));
+                let b = self.add(w!("BUTTON"), label, style, RECT { left: x, top: y, right: x + w, bottom: y + h }, Paint { ink: INK, bg, kind: None, font: f.bold, track: 0 }, Some(act.clone()));
                 if let Some(b) = b {
                     unsafe {
                         SendMessageW(b, BM_SETCHECK, Some(WPARAM(if *on { 1 } else { 0 })), None);
@@ -767,6 +854,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let (ink, bg) = p.map(|p| (p.ink, p.bg)).unwrap_or((INK, st.bg));
             SetTextColor(dc, ink);
             SetBkColor(dc, bg);
+            SetTextCharacterExtra(dc, p.map(|p| p.track).unwrap_or(0));
             return LRESULT(st.brush(bg).0 as isize);
         }
         WM_DRAWITEM => {
@@ -867,18 +955,78 @@ unsafe fn draw_button(di: &DRAWITEMSTRUCT, p: Option<Paint>, st: &mut PanelState
     let parent_bg = p.bg;
     let bg_brush = st.brush(parent_bg);
     FillRect(dc, &r, bg_brush);
-    let (fill, ink) = match p.kind {
-        Some(Kind::Primary) => (Some(if disabled { rgb(196, 181, 253) } else if pressed { rgb(76, 29, 149) } else { ACCENT }), rgb(255, 255, 255)),
-        Some(Kind::Danger) => (Some(if disabled { rgb(240, 170, 175) } else if pressed { rgb(150, 20, 35) } else { DANGER }), rgb(255, 255, 255)),
+    // (haut du degrade, bas du degrade, bord, halo)
+    let (look, ink): (Option<(COLORREF, COLORREF, COLORREF, Option<COLORREF>)>, COLORREF) = match p.kind {
+        Some(Kind::Normal) => (
+            Some(if disabled {
+                (rgb(26, 21, 40), rgb(20, 16, 32), rgb(42, 36, 60), None)
+            } else if pressed {
+                (rgb(40, 32, 62), rgb(54, 44, 82), rgb(110, 92, 150), None)
+            } else {
+                (rgb(52, 43, 76), rgb(32, 26, 50), rgb(84, 72, 114), None)
+            }),
+            if disabled { GREY } else { INK },
+        ),
+        Some(Kind::Primary) => (
+            Some(if disabled {
+                (rgb(52, 36, 84), rgb(40, 28, 66), rgb(70, 50, 112), None)
+            } else if pressed {
+                (rgb(88, 44, 160), rgb(130, 66, 226), rgb(197, 155, 255), None)
+            } else {
+                (rgb(136, 68, 236), rgb(82, 40, 156), rgb(176, 120, 255), Some(rgb(34, 20, 60)))
+            }),
+            if disabled { GREY } else { rgb(255, 255, 255) },
+        ),
+        Some(Kind::Danger) => (
+            Some(if disabled {
+                (rgb(60, 28, 40), rgb(46, 22, 32), rgb(80, 40, 54), None)
+            } else if pressed {
+                (rgb(100, 28, 46), rgb(150, 44, 70), rgb(255, 94, 122), None)
+            } else {
+                (rgb(168, 52, 80), rgb(104, 28, 48), rgb(238, 98, 128), Some(rgb(42, 18, 28)))
+            }),
+            if disabled { GREY } else { rgb(255, 255, 255) },
+        ),
         _ => (None, if disabled { GREY } else { ACCENT }),
     };
-    if let Some(c) = fill {
-        let b = st.brush(c);
-        let pen = CreatePen(PS_SOLID, 1, c);
-        let old_b = SelectObject(dc, b.into());
+    if let Some((top, bottom, edge, glow)) = look {
+        let mut body = r;
+        if let Some(g) = glow {
+            // un halo : un liseré tres sombre autour du bouton, comme le box-shadow du site
+            let gp = CreatePen(PS_SOLID, 1, g);
+            let old_p = SelectObject(dc, gp.into());
+            let old_b = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            let rr = (r.bottom - r.top) / 3;
+            let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, rr, rr);
+            SelectObject(dc, old_b);
+            SelectObject(dc, old_p);
+            let _ = DeleteObject(gp.into());
+            body = RECT { left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 };
+        }
+        let rr = ((body.bottom - body.top) as f32 * 0.42) as i32;
+        let clip = CreateRoundRectRgn(body.left, body.top, body.right + 1, body.bottom + 1, rr, rr);
+        SelectClipRgn(dc, Some(clip));
+        let span = (body.bottom - body.top).max(1);
+        let lerp = |a: u8, b: u8, i: i32| (a as i32 + (b as i32 - a as i32) * i / span) as u8;
+        let (t0, b0) = (top.0, bottom.0);
+        for i in 0..span {
+            let c = rgb(
+                lerp((t0 & 0xff) as u8, (b0 & 0xff) as u8, i),
+                lerp(((t0 >> 8) & 0xff) as u8, ((b0 >> 8) & 0xff) as u8, i),
+                lerp(((t0 >> 16) & 0xff) as u8, ((b0 >> 16) & 0xff) as u8, i),
+            );
+            let line = RECT { left: body.left, top: body.top + i, right: body.right, bottom: body.top + i + 1 };
+            let br = CreateSolidBrush(c);
+            FillRect(dc, &line, br);
+            let _ = DeleteObject(br.into());
+        }
+        SelectClipRgn(dc, None);
+        let _ = DeleteObject(clip.into());
+        // le bord (1 px), le haut un peu plus clair : un reflet
+        let pen = CreatePen(PS_SOLID, 1, edge);
         let old_p = SelectObject(dc, pen.into());
-        let rr = (r.bottom - r.top) / 4;
-        let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, rr, rr);
+        let old_b = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        let _ = RoundRect(dc, body.left, body.top, body.right, body.bottom, rr, rr);
         SelectObject(dc, old_b);
         SelectObject(dc, old_p);
         let _ = DeleteObject(pen.into());

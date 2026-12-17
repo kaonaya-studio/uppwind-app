@@ -146,6 +146,11 @@ impl UiWindow {
             window.set_outer_position(PhysicalPosition::new(mp.x + (ms.width as i32 - ws.width as i32) / 2, mp.y + (ms.height as i32 - ws.height as i32) / 2));
         }
         let top = HWND(window.hwnd() as *mut core::ffi::c_void);
+        // barre de titre sombre (DWMWA_USE_IMMERSIVE_DARK_MODE), comme le reste de la fenetre
+        unsafe {
+            let dark: i32 = 1;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(top, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(20), &dark as *const i32 as *const core::ffi::c_void, 4);
+        }
         let p = proxy.clone();
         let post: Rc<dyn Fn(Act)> = Rc::new(move |a: Act| {
             let _ = p.send_event(UserEvent::Act(a));
