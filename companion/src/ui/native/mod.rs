@@ -13,6 +13,7 @@
 //! Differences avec la 0.4.17 : la fenetre d'etat garde le cadre de Windows (Reduire, Agrandir, Fermer) au lieu de
 //! sa barre dessinee, et le bouton Settings est dans sa tete ; l'allure est celle de Windows (claire).
 
+mod aa;
 pub mod draw;
 pub mod view;
 
@@ -135,6 +136,8 @@ impl UiWindow {
             .with_title(view.title())
             .with_inner_size(LogicalSize::new(w, h))
             .with_min_inner_size(LogicalSize::new(520.0, 420.0))
+            // (0.4.21) pas de barre de titre ni de cadre de Windows : la tete de la page porte Reduire, Agrandir, Fermer
+            .with_decorations(false)
             .with_visible(false);
         // l'icone des ressources de l'exe
         if let Ok(icon) = Icon::from_resource(1, None) {
@@ -146,11 +149,6 @@ impl UiWindow {
             window.set_outer_position(PhysicalPosition::new(mp.x + (ms.width as i32 - ws.width as i32) / 2, mp.y + (ms.height as i32 - ws.height as i32) / 2));
         }
         let top = HWND(window.hwnd() as *mut core::ffi::c_void);
-        // barre de titre sombre (DWMWA_USE_IMMERSIVE_DARK_MODE), comme le reste de la fenetre
-        unsafe {
-            let dark: i32 = 1;
-            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(top, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(20), &dark as *const i32 as *const core::ffi::c_void, 4);
-        }
         let p = proxy.clone();
         let post: Rc<dyn Fn(Act)> = Rc::new(move |a: Act| {
             let _ = p.send_event(UserEvent::Act(a));
@@ -199,6 +197,16 @@ impl UiWindow {
         self.ui.borrow_mut().redraw(true);
     }
 
+    /// Reduire, Agrandir, Fermer, demandes par la page (la tete de la fenetre les dessine).
+    fn window_action(&self, a: super::ipc::WinAction) {
+        use super::ipc::WinAction;
+        match a {
+            WinAction::Minimize => self.window.set_minimized(true),
+            WinAction::Maximize => self.window.set_maximized(!self.window.is_maximized()),
+            WinAction::Drag | WinAction::Resize(_) => {}
+        }
+    }
+
     pub fn focus(&self) {
         self.window.set_minimized(false);
         self.window.set_visible(true);
@@ -226,8 +234,7 @@ pub fn apply(outs: Vec<Out>, win: &UiWindow, proxy: &EventLoopProxy<UserEvent>, 
                 }
             }
             Out::Close => close = true,
-            // (la barre de titre est celle de Windows : rien a faire)
-            Out::Window(_) => {}
+            Out::Window(a) => win.window_action(a),
             Out::Exit(c) => {
                 *exit_code = c;
                 close = true;

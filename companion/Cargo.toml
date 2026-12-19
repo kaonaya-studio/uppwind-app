@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Uppwind
 [package]
 name = "uppwind-companion"
-version = "0.4.20"
+version = "0.4.21"
 edition = "2021"
 description = "Uppwind Link companion: shows the windows of the plugins hosted in Ableton Live inside Uppwind Studio, plays them, and brings the DAW's sound back."
 license = "GPL-3.0-or-later"
@@ -46,6 +46,8 @@ features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    # (0.4.21) les coins arrondis et les traits lisses des fenetres natives (src/ui/native/aa.rs)
+    "Win32_Graphics_GdiPlus",
     # --setup (setup/winsys.rs) : lecture du registre, des ports MIDI, des peripheriques audio, des processus ;
     # ecriture des seuls reglages de FL sous HKCU (--fl-settings : RegCreateKeyExW demande Win32_Security)
     "Win32_Security",

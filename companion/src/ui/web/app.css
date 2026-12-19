@@ -4,28 +4,28 @@
    (public/css/atelier.css : fonds violets presque noirs, neon violet, encre lavande) et ses boutons
    (atelier-companion.css : .cmp-btn, .cmp-btn-primary). Aucune police telechargee : celles de la machine. */
 :root {
-    --bg: #050308;
+    --bg: #0b0c10;
     --panel: rgba(11, 7, 20, 0.72);
     --panel-solid: #0b0714;
-    --win: rgb(12, 8, 22);
+    --win: #0b0c10;
     --line: rgba(255, 255, 255, 0.10);
     --line-2: rgba(255, 255, 255, 0.06);
-    --neon: #9b4dff;
-    --neon-hi: #c59bff;
-    --neon-glow: rgba(155, 77, 255, 0.55);
-    --neon-soft: rgba(155, 77, 255, 0.16);
-    --lav: #bdabe8;
+    --neon: #c4a8ff;
+    --neon-hi: #c4a8ff;
+    --neon-glow: rgba(196, 168, 255, 0.4);
+    --neon-soft: rgba(196, 168, 255, 0.14);
+    --lav: #d9c9ff;
     --amber: #ffb347;
-    --ink: #ece6f7;
-    --ink-2: #b9b0cc;
-    --dim: #8a809f;
+    --ink: #f3f4f8;
+    --ink-2: rgba(243, 244, 248, 0.72);
+    --dim: rgba(243, 244, 248, 0.5);
     --faint: #4a4358;
-    --danger: #ff5e7a;
-    --ok: #8dffb0;
+    --danger: #ff6b81;
+    --ok: #6fe3a3;
     --ok-2: #4fe39a;
     /* le logo : la Helvetica du site ; sinon Segoe UI, qui a un Light sur tout Windows (Arial n'en a pas) */
     --brand-font: "Helvetica Neue LT Std", "Helvetica Neue LT Pro", "Helvetica Neue", "Segoe UI", Helvetica, Arial, sans-serif;
-    --font: "UW Helvetica LT", "Helvetica Neue LT Std", "Helvetica Neue", "Inter Tight", Helvetica, Arial, sans-serif;
+    --font: "Inter", -apple-system, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --r: 12px;
     color-scheme: dark;
@@ -408,3 +408,58 @@ body[data-edge="ne"] *, body[data-edge="sw"] *, body[data-edge="nw"] *, body[dat
 .uw-grid { grid-template-columns: 128px 1fr; }
 /* la page d'accueil montre le logo en grand : pas une deuxieme fois dans la tete */
 .uw-head:has(+ .uw-main .uw-hero-word) .uw-brand { visibility: hidden; }
+
+/* ── refonte (dec. 2026) : fond uni, bouton plat, accent lavande, defilement discret, feux macOS ───────── */
+body { background: var(--win); }
+.uw-head { background: none; border-bottom: 1px solid var(--line-2); }
+.uw-brand { text-shadow: none; }
+.uw-hero h1.uw-hero-word { text-shadow: none; }
+h1 { font-weight: 600; letter-spacing: -0.015em; }
+.uw-k { font-size: 11.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--dim); }
+.uw-cell-k { font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dim); }
+.uw-card { background: rgba(255, 255, 255, 0.04); border-color: var(--line); box-shadow: none; border-radius: 10px; }
+.uw-card.is-neon { border-color: rgba(196, 168, 255, 0.4); background: rgba(196, 168, 255, 0.07); }
+.uw-chip { background: rgba(255, 255, 255, 0.04); }
+.uw-note.is-neon { background: rgba(196, 168, 255, 0.10); }
+.uw-note.is-warn { background: rgba(245, 184, 75, 0.10); color: #ffdca0; }
+.uw-note.is-bad { background: rgba(255, 107, 129, 0.10); color: #ffc2cb; }
+.uw-st.is-ok::before, .uw-dot.is-on { box-shadow: none; }
+.uw-st.is-ok::before { background: var(--ok); }
+.uw-st.is-ok { color: var(--ok); }
+.uw-dot.is-on { background: var(--neon); }
+.uw-pill.is-ok { background: rgba(111, 227, 163, 0.14); color: var(--ok); }
+.uw-pill.is-warn { background: rgba(245, 184, 75, 0.14); color: var(--amber); }
+.uw-btn { height: 30px; border-radius: 8px; font-weight: 500; background: rgba(255, 255, 255, 0.04); }
+.uw-btn:hover, .uw-btn:focus-visible { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); }
+.uw-btn:focus-visible { outline: 2px solid rgba(196, 168, 255, 0.55); outline-offset: 1px; }
+.uw-btn-primary, .uw-btn-primary:hover:not(:disabled) { box-shadow: none; }
+.uw-btn-primary { background: rgba(196, 168, 255, 0.16); border-color: rgba(196, 168, 255, 0.4); color: #e6d9ff; }
+.uw-btn-primary:hover:not(:disabled) { background: rgba(196, 168, 255, 0.26); border-color: rgba(196, 168, 255, 0.6); }
+.uw-btn-danger { background: rgba(255, 107, 129, 0.13); border-color: rgba(255, 107, 129, 0.38); color: #ffc2cb; }
+.uw-btn-danger:hover:not(:disabled) { background: rgba(255, 107, 129, 0.22); border-color: rgba(255, 107, 129, 0.6); }
+.uw-btn-big { height: 36px; }
+.uw-btn-sm { height: 26px; }
+.uw-settings-btn.is-on { background: rgba(196, 168, 255, 0.16); border-color: rgba(196, 168, 255, 0.4); }
+.uw-check input:checked + .uw-box { box-shadow: none; }
+.uw-box svg { stroke: #0b0c10; }
+.uw-code { background: rgba(0, 0, 0, 0.35); border-color: var(--line); border-radius: 8px; }
+.uw-code code { color: var(--lav); }
+.uw-steps li::before, .uw-todo .uw-card::before { background: var(--neon-soft); border-color: transparent; }
+.uw-foot { background: none; border-top: 1px solid var(--line); }
+.uw-link { color: var(--neon); text-decoration: none; font-weight: 500; }
+.uw-link:hover, .uw-link:focus-visible { color: #fff; text-decoration: underline; }
+.uw-spin { border-top-color: var(--neon); }
+/* defilement discret : la barre n'existe qu'un instant apres le defilement (la classe vient de app.js) */
+.uw-main { scrollbar-width: none; }
+.uw-main::-webkit-scrollbar { width: 10px; background: transparent; }
+.uw-main::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; background-clip: padding-box; border-radius: 10px; transition: background 0.25s; }
+.uw-main.is-scrolling::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.28); background-clip: padding-box; }
+/* fenetre sans cadre : coins arrondis, bord fin, feux macOS a gauche */
+body.is-frameless { border: 1px solid var(--line); border-radius: 12px; }
+.is-frameless .uw-head { height: 46px; padding-left: 16px; }
+.uw-lights { display: flex; gap: 8px; margin-right: 6px; flex: none; }
+.uw-lights button { width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%; background: #3a3b44; cursor: default; }
+body:hover .uw-lights .l-close { background: #ff5f57; }
+body:hover .uw-lights .l-min { background: #febc2e; }
+body:hover .uw-lights .l-max { background: #28c840; }
+.uw-lights button:focus-visible { outline: 2px solid rgba(196, 168, 255, 0.6); outline-offset: 2px; }

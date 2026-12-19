@@ -33,6 +33,8 @@ const FL: &[&str] = &["device_UppwindLink.py", "uwlink_protocol.py"];
 /// companion/assets/ : ce que build/winres.rs lit (l'icone de l'exe, le disque des pages de src/ui/). Les pages
 /// elles-memes (src/ui/web/) sont des include_str! du code, nommees une par une dans src/ui/mod.rs.
 const ASSETS: &[&str] = &["uppwind-link.ico", "mark-64.png"];
+/// companion/assets/fonts/ : Inter (licence OFL, avec son texte), jointe a l'exe par src/ui/native/draw.rs.
+const FONTS: &[&str] = &["UppwindInter-Regular.ttf", "UppwindInter-Bold.ttf", "OFL.txt"];
 
 /// Ce que Python ou Windows posent d'eux-memes : jamais embarque, et pas une erreur.
 fn ignorable(name: &str) -> bool {
@@ -271,7 +273,14 @@ fn main() {
     println!("cargo:rerun-if-changed=build/winres.rs");
     // la meme regle pour les fichiers de l'interface : la liste, des fichiers ordinaires sous ce dossier
     let assets = here.join("assets");
-    check_folder(&assets, ASSETS);
+    let mut with_dirs: Vec<&str> = ASSETS.to_vec();
+    with_dirs.push("fonts");
+    check_folder(&assets, &with_dirs);
+    check_folder(&assets.join("fonts"), FONTS);
+    for n in FONTS {
+        checked(&here, assets.join("fonts").join(n));
+        println!("cargo:rerun-if-changed={}", assets.join("fonts").join(n).display());
+    }
     for n in ASSETS {
         checked(&here, assets.join(n));
     }

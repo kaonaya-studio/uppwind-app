@@ -387,11 +387,25 @@ def render(head, title, manifest, package=None, mac_title=None, mac_features=Non
     return "\n".join(w)
 
 
+FONT_NOTE = (
+    "\n\n--- The Inter font (SIL Open Font License 1.1)\n\n"
+    "The Windows windows of the companion are drawn with a Latin subset of the Inter typeface (UppwindInter-Regular.ttf and\n"
+    "UppwindInter-Bold.ttf, family renamed \"Uppwind Inter\"), embedded in uppwind-companion.exe. Its licence follows.\n\n"
+)
+
+
+def font_section():
+    path = os.path.join(LINK, "companion", "assets", "fonts", "OFL.txt")
+    with open(path, encoding="utf-8", newline="") as f:
+        return FONT_NOTE + f.read().replace("\r\n", "\n").rstrip() + "\n"
+
+
 def main():
     files = [
         (OUT, render(COMPANION_HEAD, "Crates linked into uppwind-companion.exe (Windows, %s)" % TARGET,
                      os.path.join(LINK, "companion", "Cargo.toml"),
-                     mac_title="Crates linked only into the macOS uppwind-companion (%s)" % ", ".join(MAC_TARGETS))),
+                     mac_title="Crates linked only into the macOS uppwind-companion (%s)" % ", ".join(MAC_TARGETS)).rstrip("\n")
+         + "\n" + font_section()),
     ]
     # the plugins (plugin/plugins): in a copy of this folder without them, the companion's notices only
     if os.path.isfile(os.path.join(LINK, "plugin", "plugins", "Cargo.toml")):

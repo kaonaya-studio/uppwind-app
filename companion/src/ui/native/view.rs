@@ -80,7 +80,8 @@ pub enum Node {
     St(Tone, String),
     Note(Tone, Vec<Node>),
     Card { tone: Tone, off: bool, kids: Vec<Node> },
-    Check { label: String, sub: Option<String>, on: bool, disabled: bool, act: Act },
+    /// une case a cocher ; `sw` : un interrupteur (les reglages) au lieu d'une case
+    Check { label: String, sub: Option<String>, on: bool, disabled: bool, sw: bool, act: Act },
     Button { label: String, kind: Kind, disabled: bool, act: Act },
     /// cote a cote : les boutons et les etats a leur largeur, le texte prend le reste ; `Space` pousse ce qui suit a droite
     Row(Vec<Node>),
@@ -182,7 +183,11 @@ fn link(label: impl Into<String>, act: Act) -> Node {
 }
 
 fn check(label: impl Into<String>, on: bool, act: Act, sub: Option<String>, disabled: bool) -> Node {
-    Node::Check { label: label.into(), sub, on, disabled, act }
+    Node::Check { label: label.into(), sub, on, disabled, sw: false, act }
+}
+
+fn switch(label: impl Into<String>, on: bool, act: Act, sub: Option<String>, disabled: bool) -> Node {
+    Node::Check { label: label.into(), sub, on, disabled, sw: true, act }
 }
 
 fn note(tone: Tone, kids: Vec<Node>) -> Node {
@@ -857,8 +862,7 @@ impl Renderer {
         }
         let at = if step == "done" { 4 } else { FLOW.iter().position(|x| *x == step).map(|i| i as i64).unwrap_or(-1) };
         let label = if step == "done" { "Done".to_string() } else { format!("Step {} of 4", (at + 1).min(4)) };
-        let dots: String = (0..4).map(|i| if i <= at { "\u{25cf}" } else { "\u{25cb}" }).collect::<Vec<_>>().join(" ");
-        vec![small(format!("{label}   {dots}"))]
+        vec![small(label)]
     }
 
     fn wizard(&self) -> Doc {
@@ -920,7 +924,7 @@ impl Renderer {
         let u = &st_["update"];
         let running = truthy(&st_["port"]);
         let idle = num(&r["idle_disarm_min"]).filter(|x| *x != 0.0).unwrap_or(10.0);
-        let setting = |label: &str, on: bool, act: Act, sub: String, disabled: bool| card(vec![check(label, on, act, Some(sub), disabled)]);
+        let setting = |label: &str, on: bool, act: Act, sub: String, disabled: bool| card(vec![switch(label, on, act, Some(sub), disabled)]);
         let version = s(&st_["version"]);
         // la mise a jour
         let last = &u["last"];
@@ -968,7 +972,7 @@ impl Renderer {
             let auto = truthy(&u["auto"]);
             let mut k = vec![Node::Strong(format!("Uppwind Link {version}")), line, Node::Row(upd_buttons)];
             k.extend(last_note);
-            k.push(check(
+            k.push(switch(
                 "Update automatically",
                 auto,
                 send_with("autoupdate", json!({ "on": !auto })),

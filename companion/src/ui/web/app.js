@@ -119,10 +119,21 @@
         settingsBtn = h('button', { type: 'button', class: 'uw-btn uw-btn-sm uw-settings-btn', title: 'Settings', onclick: () => toggleSettings() });
         settingsBtn.append(icon(ICON_GEAR, 16), h('span', null, 'Settings'));
         maxBtn = winBtn('', 'Maximize', ICON_MAX, () => send('win', { action: 'maximize' }));
-        head.append(settingsBtn, h('div', { class: 'uw-winctl' },
-            winBtn('', 'Minimize', ICON_MIN, () => send('win', { action: 'minimize' })),
-            maxBtn,
-            winBtn('is-close', 'Close', ICON_CLOSE, () => send('close'))));
+        if (/Win/.test(navigator.platform || '')) {
+            head.append(settingsBtn, h('div', { class: 'uw-winctl' },
+                winBtn('', 'Minimize', ICON_MIN, () => send('win', { action: 'minimize' })),
+                maxBtn,
+                winBtn('is-close', 'Close', ICON_CLOSE, () => send('close'))));
+        } else {
+            // macOS : les trois feux a gauche, le reglage a droite
+            const light = (cls, title, onClick) => h('button', { type: 'button', class: cls, title, 'aria-label': title, onclick: onClick });
+            maxBtn = null;
+            head.prepend(h('div', { class: 'uw-lights' },
+                light('l-close', 'Close', () => send('close')),
+                light('l-min', 'Minimize', () => send('win', { action: 'minimize' })),
+                light('l-max', 'Zoom', () => send('win', { action: 'maximize' }))));
+            head.append(settingsBtn);
+        }
         // deplacer : un bouton enfonce sur la tete, hors de ses boutons
         head.addEventListener('mousedown', (e) => {
             if (e.button !== 0 || e.target.closest('button') || edgeAt(e)) return;
@@ -148,6 +159,17 @@
             const edge = edgeAt(e);
             if (e.button === 0 && edge) { e.preventDefault(); send('win', { action: 'resize', edge }); }
         }, true);
+    }
+
+    // defilement discret : la barre n'apparait qu'un instant apres un defilement
+    {
+        const main = document.getElementById('main');
+        let t = 0;
+        main.addEventListener('scroll', () => {
+            main.classList.add('is-scrolling');
+            clearTimeout(t);
+            t = setTimeout(() => main.classList.remove('is-scrolling'), 900);
+        }, { passive: true });
     }
 
     // ── l'installation ─────────────────────────────────────────────────────────────────────────────────

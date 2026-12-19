@@ -2,6 +2,13 @@
 
 Earlier versions: see the notes of each GitHub release.
 
+## 0.4.21
+
+- **A new look for every window.** The setup, status and uninstall windows have no title bar and no menu: the window is rounded, you move it by its header, and Minimize, Maximize and Close sit at its top right (on macOS, the three round buttons at its top left in the status window).
+- **Cleaner controls.** Flat buttons (violet for the main action, red for Uninstall), rounded cards, real switches and check boxes, small icons for the status sections, and the Inter typeface (embedded in the Windows program, SIL Open Font License) in place of the system font.
+- **A discreet scroll bar.** It stays hidden, appears while you scroll or when the pointer is at the right edge, and can be dragged.
+- Nothing else changes: same identifiers, options, update path and Store build.
+
 ## 0.4.20
 
 - **The native windows are dark again, in the Uppwind look.** The setup, status and uninstall windows use the Studio's violet-black background, lavender text, a dark title bar and dark scroll bars (0.4.19 drew them light, with Windows' default colours).
