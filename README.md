@@ -65,16 +65,17 @@ The companion is a program on your computer that a web page can talk to. It is b
 - **Logs.** The background log (`%LOCALAPPDATA%\Uppwind Link\companion.log`) never contains the pairing code (older versions wrote it there; the companion removes such lines when it starts; if you ever shared an old log, run `--new-token`). It does contain the names of your plugins and tracks: look at it before you attach it to a bug report.
 - **Never run Live, FL Studio or the companion as administrator.** The companion needs no administrator rights, and an elevated companion would let the paired page drive elevated windows. One exception, on Windows: copying the Uppwind Link plugins into `C:\Program Files\Common Files\VST3`. For that, and only that, the companion starts a second copy of itself with Windows' administrator prompt; that copy takes no file name or folder from anyone (the folder comes from Windows, the files from the program itself), writes the plugins' folder and nothing else (a file there that a DAW still has loaded is set to go at the next restart of Windows), then quits. Refuse the prompt and nothing changes.
 - **Developer options.** `--dev-origins`, `--allow-origin` and `--studio-origin` make the companion accept other pages (a local development server). Use them only for a server of your own; the companion prints a warning while they are on.
-- **The executable is not signed yet.** Windows SmartScreen warns about downloaded copies. Download releases from this repository only and compare their SHA-256 (`Get-FileHash uppwind-companion.exe`) with the one published with the release.
+- **The Windows executable is not signed yet.** SmartScreen warns about downloaded copies. Download releases from this repository only and compare their SHA-256 (`Get-FileHash uppwind-companion.exe`) with the one published with the release.
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
+- **Windows:** `uppwind-companion.exe` has no code signing certificate yet, so SmartScreen warns about a downloaded copy.
+- **macOS:** the companion and its plugins are signed with an Apple Developer ID, and the `.dmg` is notarized by Apple.
+- **Every release since 0.4.16:** `SHA256SUMS` is signed with Uppwind's update key, kept offline (`SHA256SUMS.minisig`, minisign).
 - Committers and reviewers: [Lucas Moreau](https://github.com/kaonaya-studio)
 - Approvers: [Lucas Moreau](https://github.com/kaonaya-studio)
 
-Every release is built from this repository by GitHub Actions (`.github/workflows/release.yml`), reproducibly, with an artifact attestation; each signing request is approved by hand.
+Every release is built from this repository by GitHub Actions (`.github/workflows/release.yml`), reproducibly, with an artifact attestation, and is published by hand.
 
 **Privacy policy:** this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Details: the *Local only* and *Updates, only when you ask* sections above.
 
