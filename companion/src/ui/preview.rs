@@ -47,7 +47,11 @@ fn daws(fl_running: bool, live_running: bool) -> Vec<DawItem> {
             reason: "install 1.1.0".into(),
             running: fl_running.then(|| "FL64.exe".into()),
             selectable: true,
-            fl_settings: Some(FlItem { changes: 4, blocked_by: fl_running.then(|| "FL64.exe".into()), reason: "4 values to write".into() }),
+            fl_settings: Some(if crate::STORE {
+                FlItem { changes: 0, blocked_by: None, reason: "set by hand in FL Studio (the last page of the setup says how)".into() }
+            } else {
+                FlItem { changes: 4, blocked_by: fl_running.then(|| "FL64.exe".into()), reason: "4 values to write".into() }
+            }),
         },
     ]
 }
@@ -106,8 +110,8 @@ fn outcome() -> Outcome {
             format!(r"Ableton Live: script 1.2.0 installed in {UL}\Remote Scripts\UppwindLink (it replaced version 1.0.0; the old folder is kept in %USERPROFILE%\AppData\Local\Uppwind Link\backups\ableton-20261024-151200\UppwindLink)."),
             format!(r"FL Studio: script 1.1.0 installed in {FLHW}\Uppwind Link."),
         ],
-        fl: "written".into(),
-        fl_lines: vec!["FL Studio’s MIDI settings were written (4 values); a copy of the whole Devices key is in backups\\fl-registry-20261024-151200.reg. Uninstalling Uppwind Link puts them back.".into()],
+        fl: if crate::STORE { "by-hand" } else { "written" }.into(),
+        fl_lines: vec![if crate::STORE { "Set by hand in FL Studio (the last page of the setup says how)." } else { "FL Studio’s MIDI settings were written (4 values); a copy of the whole Devices key is in backups\\fl-registry-20261024-151200.reg. Uninstalling Uppwind Link puts them back." }.into()],
         plugins: "installed".into(),
         plugin_lines: vec![format!("Uppwind Link plugins (Uppwind Link Return, Uppwind Link Notes) installed in {VST3}{}.", if crate::STORE { "" } else { " (with administrator rights)" })],
         plugins_restart: false,
@@ -122,9 +126,18 @@ fn outcome() -> Outcome {
                 "MIDI Ports: In “Uppwind Link”: Track and Remote on. Out “Uppwind Link Back”: Remote on.",
             ]),
             t("live-dev", "One Control Surface is enough", &["UppwindLink also opens your plugins’ windows for Uppwind Link. Had UppwindLinkDev in a second slot? Set that slot to None."]),
-            t("fl", "Start FL Studio", &["Its MIDI settings are ready: Input “Uppwind Link”, Controller type “Uppwind Link (user)”, port 77."]),
+            if crate::STORE {
+                t("fl", "In FL Studio", &[
+                    "Options › MIDI settings:",
+                    "Input “Uppwind Link”: Enable, Controller type “Uppwind Link (user)”, Port 77.",
+                    "Output “Uppwind Link Back”: Port 77 — the same number.",
+                    "Output “Uppwind Link”: no port (---). FL gives it the input’s port when the controller type is picked again.",
+                ])
+            } else {
+                t("fl", "Start FL Studio", &["Its MIDI settings are ready: Input “Uppwind Link”, Controller type “Uppwind Link (user)”, port 77."])
+            },
             t("plugins-scan", "Find the Uppwind Link plugins in your DAW", &[
-                "FL Studio: Options › Manage plugins › Find installed plugins (or restart FL Studio).",
+                if crate::STORE { crate::plugin_install::FL_HINT } else { "FL Studio: Options › Manage plugins › Find installed plugins (or restart FL Studio)." },
                 if crate::STORE { crate::plugin_install::LIVE_HINT } else { "Ableton Live: Settings › Plug-Ins: Use VST3 Plug-In System Folders on, then Rescan." },
                 "Then put Uppwind Link Return on the master: your DAW’s sound comes back with any audio driver, ASIO included.",
             ]),

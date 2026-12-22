@@ -80,7 +80,7 @@ Everything else stays in your user profile: no administrator rights, nothing und
 
 ## Run
 
-Start it from the Start Menu (**Uppwind Link Companion**) or run the exe from a terminal. In a terminal it prints the address it listens on, the studio origin it accepts, the pairing code, the plugin windows open in Live and whether Live's script channel is there. Keep the window open; **Ctrl+C** stops it. Type a word and Enter: `arm` turns remote control on (the studio may capture plugin windows, send them gestures and take the DAW's sound), `disarm` turns it off, `newcode` makes a new pairing code (the old one stops working; it is printed there). On a Mac, `mackie on` allows the Logic Pro surface (below, *Logic Pro's mixer*) and `mackie off` removes it; the choice is kept in the state file, like `discord on`.
+Start it from the Start Menu (**Uppwind Link Companion**) or run the exe from a terminal. In a terminal it prints the address it listens on, the studio origins it accepts, the pairing code, the plugin windows open in Live and whether Live's script channel is there. Keep the window open; **Ctrl+C** stops it. Type a word and Enter: `arm` turns remote control on (the studio may capture plugin windows, send them gestures and take the DAW's sound), `disarm` turns it off, `newcode` makes a new pairing code (the old one stops working; it is printed there). On a Mac, `mackie on` allows the Logic Pro surface (below, *Logic Pro's mixer*) and `mackie off` removes it; the choice is kept in the state file, like `discord on`.
 
 | Option | |
 |---|---|

@@ -602,7 +602,7 @@ impl Renderer {
         }
         // (29 nov.) la version du Microsoft Store : le dossier VST3 de l'utilisateur (sans administrateur)
         if truthy(&w["model"]["store"]) && on {
-            body.push(note_text(Tone::Plain, "They go in your own VST3 folder, without administrator rights. Uppwind Link adds it to FL Studio\u{2019}s plugin folders; in Ableton Live, choose it in Settings \u{203a} Plug-Ins \u{203a} VST3 Plug-In Custom Folder."));
+            body.push(note_text(Tone::Plain, "They go in your own VST3 folder, without administrator rights. For FL Studio, you then copy them to Common Files\\VST3 yourself; in Ableton Live, choose your own VST3 folder in Settings \u{203a} Plug-Ins \u{203a} VST3 Plug-In Custom Folder."));
         }
         if truthy(&p["held"]) {
             body.push(note_text(Tone::Plain, "A DAW still has an older copy loaded: restart it after the install."));
@@ -1030,7 +1030,7 @@ impl Renderer {
         // (29 nov.) la version du Microsoft Store : Windows ne retire pas les plugins mis dans le dossier de l'utilisateur
         if truthy(&u["store"]) {
             out.push(card(vec![Node::Row(vec![
-                Node::Col(vec![Node::Strong("Remove plugins".into()), small("Before you uninstall Uppwind Link: removes its VST3 plugins from your plug-in folder, and that folder from FL Studio\u{2019}s list.")]),
+                Node::Col(vec![Node::Strong("Remove plugins".into()), small("Before you uninstall Uppwind Link: removes its VST3 plugins from your plug-in folder. A copy you made for FL Studio stays.")]),
                 small_btn("Remove plugins", send("removeplugins")),
             ])]));
         }

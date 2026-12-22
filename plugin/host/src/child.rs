@@ -180,8 +180,8 @@ fn parse_cid(s: &str) -> Option<TUID> {
 // « UWS1 » (la longueur et les octets du composant, puis ceux du controleur, ou u32::MAX). La classe est sous
 // l'empreinte (le nom du fichier) : un etat ecrit par un plugin n'est jamais donne a un autre. Les fichiers « UWS1 »
 // d'avant (sans classe) sont encore lus, et reecrits en « UWS2 » au prochain enregistrement : les reglages deja
-// enregistres ne sont pas perdus, mais un fichier UWS1 n'est lie a aucune classe (choix B, en attendant la decision de
-// Lucas : les refuser ferait perdre une fois tous les reglages enregistres avant cette version).
+// enregistres ne sont pas perdus, mais un fichier UWS1 n'est lie a aucune classe (les refuser ferait
+// perdre une fois tous les reglages enregistres avant cette version).
 
 fn cid_bytes(cid: &TUID) -> [u8; 16] {
     cid.map(|b| b as u8)

@@ -235,7 +235,7 @@
             body.push(note('', 'Windows asks for administrator rights once, to put them where FL Studio looks for VST3 plugins. Nothing else runs as administrator.'));
         }
         // (29 nov.) la version du Microsoft Store : le dossier VST3 de l'utilisateur (sans administrateur)
-        if (s.model.store && on) body.push(note('', 'They go in your own VST3 folder, without administrator rights. Uppwind Link adds it to FL Studio’s plugin folders; in Ableton Live, choose it in Settings › Plug-Ins › VST3 Plug-In Custom Folder.'));
+        if (s.model.store && on) body.push(note('', 'They go in your own VST3 folder, without administrator rights. For FL Studio, you then copy them to Common Files\\VST3 yourself; in Ableton Live, choose your own VST3 folder in Settings › Plug-Ins › VST3 Plug-In Custom Folder.'));
         if (p.held) body.push(note('', 'A DAW still has an older copy loaded: restart it after the install.'));
         return h('div', { class: 'uw-card' + (p.selectable ? '' : ' is-off') },
             check(p.au ? 'Uppwind Link plugins (VST3 and Audio Units)' : 'Uppwind Link plugins (VST3)', on, (v) => choose((x) => { x.daws = x.daws.filter((i) => i !== PLUGINS); if (v) x.daws.push(PLUGINS); }),
@@ -515,7 +515,7 @@
                 btn('Set up again…', () => send('setup'), 'uw-btn-sm'))),
             // (29 nov.) la version du Microsoft Store : Windows ne retire pas les plugins mis dans le dossier de l'utilisateur
             U.store ? h('div', { class: 'uw-card' }, h('div', { class: 'uw-row' },
-                h('div', { class: 'uw-grow' }, h('div', { class: 'uw-card-title' }, 'Remove plugins'), h('div', { class: 'uw-card-sub' }, 'Before you uninstall Uppwind Link: removes its VST3 plugins from your plug-in folder, and that folder from FL Studio’s list.')),
+                h('div', { class: 'uw-grow' }, h('div', { class: 'uw-card-title' }, 'Remove plugins'), h('div', { class: 'uw-card-sub' }, 'Before you uninstall Uppwind Link: removes its VST3 plugins from your plug-in folder. A copy you made for FL Studio stays.')),
                 btn('Remove plugins', () => send('removeplugins'), 'uw-btn-sm'))) : null,
         ];
     }
