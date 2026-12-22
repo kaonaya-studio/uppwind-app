@@ -384,7 +384,7 @@ fn parse_args() -> Result<Args, String> {
             "-h" | "--help" => {
                 println!("Uppwind Link companion {}. {NOTICE}", env!("CARGO_PKG_VERSION"));
                 println!("uppwind-companion [--list | --probe TITLE [--seconds S]] [--port N] [--new-token] [--capture wgc|dwm|print] [--dev-origins] [--allow-origin URL] [--studio-origin URL|none] [--state-file PATH] [--demo] [--test-window [--test-window-at X,Y] [--test-window-unaware] [--test-window-ghost]] [--bench TITLE [--bench-clicks \"x,y;x,y\"] [--bench-out DIR]] [--background] [--plugin-port N | --no-plugins] [--no-midi-ports (macOS)] [--logic-view show|controls|editor (macOS)]");
-                println!("  Studio origin accepted by default: {} (only that one). --dev-origins adds http://localhost and http://127.0.0.1 on ports 5174 and 5747; --allow-origin adds one https:// or local origin (for your own development server only).", security::default_studio_origin());
+                println!("  Studio origins accepted by default: {} (nothing else). --dev-origins adds http://localhost and http://127.0.0.1 on ports 5174 and 5747; --allow-origin adds one https:// or local origin (for your own development server only).", security::Allowlist::new(false, &[]).origins().join(", "));
                 println!("uppwind-companion --install | --uninstall | --autostart on|off [--background] | --stop | --pairing-code [--state-file PATH] | --stop-midi-ports (macOS) | --check-update [--download DIR] | --verify-release DIR --release-tag vX.Y.Z | --update-keys");
                 if cfg!(target_os = "macos") {
                     println!("  macOS: the MIDI ports live in a small helper process that outlives the companion (DAWs keep them across restarts). --stop leaves it running; --stop-midi-ports and --uninstall stop it (the ports go).");
@@ -1047,7 +1047,7 @@ fn main() {
     println!("Listening on ws://127.0.0.1:{port} (this computer only).");
     println!("Studio origins allowed: {}", allow.origins().join(", "));
     if args.dev_origins || !args.allow.is_empty() || args.studio.is_some() {
-        println!("WARNING: this companion accepts more than the studio ({}). Only use --dev-origins, --allow-origin or", security::default_studio_origin());
+        println!("WARNING: this companion accepts more than the studio ({}). Only use --dev-origins, --allow-origin or", security::Allowlist::new(false, &[]).origins().join(", "));
         println!("         --studio-origin for a development server of your own, and never paste your pairing code elsewhere.");
     }
     println!();

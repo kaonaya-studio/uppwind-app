@@ -48,14 +48,6 @@ pub fn write_allowed(path: &str, test: bool) -> bool {
     if test {
         return p.starts_with(&format!("{}\\", canon(TEST_KEY)));
     }
-    // (29 nov., la version du Store, fl_paths) une entree numerotee des chemins de plugins de FL, rien au-dessus
-    // (et la cle List elle-meme, pour sa valeur Count)
-    if p == "hkcu\\software\\image-line\\shared\\plugin search paths\\list" {
-        return true;
-    }
-    if let Some(n) = p.strip_prefix("hkcu\\software\\image-line\\shared\\plugin search paths\\list\\") {
-        return !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
-    }
     let Some(rest) = p.strip_prefix("hkcu\\software\\image-line\\fl studio ") else { return false };
     let (num, tail) = rest.split_once('\\').unwrap_or((rest, ""));
     if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {

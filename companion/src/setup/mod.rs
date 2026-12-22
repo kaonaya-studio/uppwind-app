@@ -30,7 +30,6 @@
 pub mod ableton;
 pub mod env;
 pub mod fl;
-pub mod fl_paths;
 pub mod fl_settings;
 pub mod scripts;
 pub mod winsys;
@@ -144,6 +143,10 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
+        // (21 dec.) dit tout de suite, plutot que d'ignorer l'option en silence
+        if crate::STORE && !cfg!(test) && matches!(a.as_str(), "--fl-settings" | "--fl-free-midi") {
+            return Err(format!("{a}: the Microsoft Store version does not write FL Studio's settings; set them in FL Studio › Options › MIDI settings"));
+        }
         match a.as_str() {
             "--setup" => {}
             "--apply" => o.apply = true,

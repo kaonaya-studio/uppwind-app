@@ -71,6 +71,7 @@ def main():
     shutil.copy2(o.exe, lay / 'uppwind-link-startup.exe')   # la StartupTask (sans fenetre, voir le manifeste)
     logos(lay)
     man = (ICI / 'AppxManifest.template.xml').read_text(encoding='utf-8')
+    man = re.sub(r'[ \t]*<!--.*?-->\n?', '', man, flags=re.S)   # nos notes restent dans le depot, pas dans le paquet
     man = man.replace('{{NAME}}', o.name).replace('{{PUBLISHER}}', PUBLISHER).replace('{{VERSION}}', o.version + '.0')
     (lay / 'AppxManifest.xml').write_text(man, encoding='utf-8')
     print('layout:', lay)

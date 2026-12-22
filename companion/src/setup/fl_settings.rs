@@ -332,7 +332,40 @@ pub fn prepare(reg: &dyn Registry, base: &str, fl: &Fl, probe: &Probe, o: &Opts,
         Mode::Install => prepare_install(&mut x, reg, base, fl, probe, o, backups, stamp),
         Mode::Remove => prepare_restore(&mut x, reg),
     }
+    // (les essais gardent le plan complet, avec leur faux registre)
+    if crate::STORE && !cfg!(test) {
+        leave_to_user(&mut x, o.mode == Mode::Install);
+    }
     x
+}
+
+/// L'action de la version du Microsoft Store quand il reste des reglages a faire dans FL.
+pub const BY_HAND: &str = "by-hand";
+
+/// (21 dec.) La version du Microsoft Store n'ecrit pas les reglages de FL (un paquet MSIX n'ecrit que dans sa copie
+/// privee du registre) : le plan sert seulement a dire s'il reste quelque chose a regler a la main, et sur quel port.
+fn leave_to_user(x: &mut FlSettings, install: bool) {
+    let todo = install && x.changes.iter().any(|c| c.opt_in == OPT_SETTINGS);
+    if !install {
+        x.action = "none".into();
+        x.reason = "the Microsoft Store version never changes FL Studio's settings: nothing to put back".into();
+    } else if todo {
+        x.action = BY_HAND.into();
+        x.reason = "set by hand in FL Studio (the last page of the setup says how)".into();
+    } else if x.available {
+        x.action = "none".into();
+        x.reason = "FL Studio's MIDI and audio settings are already right".into();
+    }
+    x.requested = false;
+    x.blocked_by = None;
+    x.changes.clear();
+    x.restore.clear();
+    x.manual.clear();
+    x.previous.clear();
+    x.usb_inputs.clear();
+    x.usb_unknown.clear();
+    x.backup_reg = None;
+    x.manifest = None;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -899,6 +932,26 @@ pub(crate) mod tests {
         let x2 = plan_of(&p2, &opts(Some(true), &[], Mode::Install), "s");
         assert_eq!((x2.action.as_str(), x2.blocked_by.as_deref()), ("blocked", Some("FL64.exe")));
         assert!(x2.reason.contains("close FL Studio first"), "{}", x2.reason);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// (21 dec.) la version du Store : rien a ecrire, rien a remettre ; elle dit s'il reste a regler, et sur quel port.
+    #[test]
+    fn the_store_version_leaves_the_settings_to_the_user() {
+        let root = super::super::tests::temp_root("fls-store");
+        let p = probe(&root, fake(&sample_fl_registry(fl::IL)));
+        let mut x = plan_of(&p, &opts(Some(true), &["all"], Mode::Install), "s");
+        assert_eq!(x.action, "write");
+        leave_to_user(&mut x, true);
+        assert_eq!((x.action.as_str(), x.port), (BY_HAND, Some(77)));
+        assert!(!x.requested && x.changes.is_empty() && x.usb_inputs.is_empty() && x.backup_reg.is_none(), "{x:#?}");
+        // plus rien a ecrire : « already right »
+        leave_to_user(&mut x, true);
+        assert_eq!(x.action, "none");
+        assert!(x.reason.contains("already right"), "{}", x.reason);
+        let mut x = plan_of(&p, &opts(Some(true), &[], Mode::Remove), "s");
+        leave_to_user(&mut x, false);
+        assert!(x.action == "none" && x.restore.is_empty(), "{x:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

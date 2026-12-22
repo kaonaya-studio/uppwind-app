@@ -201,8 +201,8 @@ pub fn target_for(paths: &Paths, fake: bool, simulate: bool) -> Result<Target, S
     }
     // (29 nov.) la version du Microsoft Store : le dossier VST3 de l'utilisateur (norme VST3 : %LOCALAPPDATA%\Programs\
     // Common\VST3), ecrit pour de vrai depuis le paquet MSIX (mesure : Windows ne virtualise pas %LOCALAPPDATA%\Programs)
-    // et sans administrateur (system: false, jamais d'elevation). FL Studio ne le parcourt pas de lui-meme : fl_paths
-    // l'ajoute a ses chemins ; Live : son « VST3 Plug-In Custom Folder » (LIVE_HINT).
+    // et sans administrateur (system: false, jamais d'elevation). FL Studio ne cherche les VST3 que dans
+    // celui du systeme : l'utilisateur y copie le bundle (FL_HINT) ; Live : son « VST3 Plug-In Custom Folder » (LIVE_HINT).
     if crate::STORE && cfg!(windows) {
         return Ok(Target { vst3: user_vst3(&paths.local), name: BUNDLE_NAME, marker, system: false, simulate });
     }
@@ -210,7 +210,7 @@ pub fn target_for(paths: &Paths, fake: bool, simulate: bool) -> Result<Target, S
 }
 
 /// (29 nov.) « Remove plugins » de la fenetre d'etat (la version du Store) : comme `--install-plugins --remove`, sans
-/// administrateur (le dossier de l'utilisateur), et son dossier retire des chemins de FL Studio (apply). → les lignes dites.
+/// administrateur (le dossier de l'utilisateur) ; une copie faite a la main pour FL Studio est dite, pas retiree. → les lignes dites.
 pub fn remove_for_store() -> Result<Vec<String>, String> {
     // (relecture) la version de GitHub retire ses plugins par sa desinstallation (Applications installees)
     if !crate::STORE {
@@ -233,6 +233,9 @@ pub fn user_vst3(local: &Path) -> PathBuf {
     local.join("Programs").join("Common").join("VST3")
 }
 
+/// (21 dec.) Ce que la version du Store dit pour FL Studio. Ajouter le dossier de l'utilisateur dans FL ne suffit pas : ses
+/// dossiers ajoutes ne servent qu'aux VST 1 et 2 (manuel de FL, « Installing Plugins »).
+pub const FL_HINT: &str = "FL Studio finds VST3 plugins only in C:\\Program Files\\Common Files\\VST3: in File Explorer, copy « Uppwind Link.vst3 » there from %LOCALAPPDATA%\\Programs\\Common\\VST3 (Windows asks for administrator rights).";
 /// (29 nov.) Ce que la version du Store dit pour Live (qui ne parcourt que C:\Program Files\Common Files\VST3).
 pub const LIVE_HINT: &str = "Ableton Live: open Settings › Plug-Ins, turn on « Use VST3 Plug-In Custom Folder », choose %LOCALAPPDATA%\\Programs\\Common\\VST3, then Rescan.";
 
@@ -567,26 +570,19 @@ impl Applied {
 pub fn apply(r: &mut Report, b: &Bundle, t: &Target, progress: &dyn Fn(&str)) -> Applied {
     let action = r.action;
     let mut a = apply_with(r, b, t, progress, &elevate::run);
-    // (29 nov.) la version du Store : le dossier VST3 de l'utilisateur dans les chemins de FL Studio (ajoute a
-    // l'installation, retire au retrait), et la marche a suivre pour Live
-    // (relecture) seulement le vrai dossier VST3 de l'utilisateur, jamais un dossier d'essai, jamais pendant les tests :
-    // le registre est le vrai
+    // la version du Store : la marche a suivre dans FL Studio et Live (le paquet n'ecrit ni dans Program Files, ni dans le
+    // registre), seulement pour le vrai dossier de l'utilisateur, jamais un dossier d'essai
     let user_dir = env_paths().ok().filter(|(_, fake)| !fake).is_some_and(|(p, _)| crate::setup::same_path(&t.vst3, &user_vst3(&p.local)));
     if crate::STORE && cfg!(windows) && !cfg!(test) && user_dir && !t.system && !t.simulate && dir_override().is_none() && a.errors.is_empty() && !a.refused {
-        if let Ok(probe) = crate::setup::env::Probe::from_env() {
-            let r = match action {
-                Action::Install | Action::Update => crate::setup::fl_paths::ensure(probe.reg.as_ref(), &t.vst3, &probe.processes),
-                Action::Remove => crate::setup::fl_paths::remove(probe.reg.as_ref(), &t.vst3, &probe.processes),
-                _ => Ok(None),
-            };
-            match r {
-                Ok(Some(l)) => a.done.push(l),
-                Ok(None) => {}
-                Err(e) => a.errors.push(e),
+        match action {
+            Action::Install | Action::Update => a.done.extend([FL_HINT.to_string(), LIVE_HINT.to_string()]),
+            // la copie faite a la main pour FL Studio : a l'utilisateur de la retirer
+            Action::Remove => {
+                if let Some(c) = env_paths().ok().and_then(|(p, _)| system_vst3(&p.home).ok()).map(|d| d.join(BUNDLE_NAME)).filter(|c| c.exists()) {
+                    a.done.push(format!("The copy for FL Studio stays: delete {} yourself (Windows asks for administrator rights).", crate::shown_path(&c)));
+                }
             }
-            if matches!(action, Action::Install | Action::Update) {
-                a.done.push(LIVE_HINT.into());
-            }
+            _ => {}
         }
     }
     a

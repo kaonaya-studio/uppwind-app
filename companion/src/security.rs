@@ -5,7 +5,7 @@
 //! 1. On n'ecoute que 127.0.0.1 (main.rs : un seul socket, `TcpListener::bind("127.0.0.1:…")`).
 //! 2. L'en-tete Host doit etre exactement `127.0.0.1:<notre port>` : un site qui ferait pointer son propre nom vers
 //!    127.0.0.1 (DNS rebinding) envoie son nom dans Host, il est refuse.
-//! 3. L'en-tete Origin doit etre dans la liste blanche : le studio en ligne, et rien d'autre par defaut (les adresses
+//! 3. L'en-tete Origin doit etre dans la liste blanche : le studio en ligne (ses deux noms), et rien d'autre par defaut (les adresses
 //!    de dev, localhost et 127.0.0.1 sur quelques ports, seulement avec --dev-origins ; --allow-origin n'accepte que
 //!    https:// ou une adresse locale). Pas d'Origin (un programme local, curl) : refuse aussi. L'origine seule ne
 //!    suffit pas (un programme local peut la falsifier) : d'ou le jeton.
@@ -20,14 +20,12 @@
 use std::time::{Duration, Instant};
 use uwl_proto::auth;
 
-/// L'origine du studio en ligne (/atelier) : la seule que le compagnon accepte par defaut.
+/// L'origine du studio en ligne (/atelier) : celle que le compagnon ouvre, et accepte par defaut.
 pub const PROD_ORIGIN: &str = "https://beta.uppwind.com";
-/// (11 nov. 2026) Le meme site sous un autre nom : beta.uppwind.com (le meme serveur, qui suit le nom principal en cas
-/// de bascule). Acceptee avec le studio en ligne, seulement quand ce compagnon est celui du site (pas un studio a
-/// part, `UPPWIND_STUDIO_ORIGIN` ou --studio-origin). Le localStorage est par origine : on s'appaire sur chacune.
-/// (13 nov. 2026) L'ancien nom, beta.uppwind.com, est ferme : beta.uppwind.com est l'origine du studio, et il
-/// n'y a plus d'autre nom. La liste reste pour le jour ou le site passera sous uppwind.com.
-pub const PROD_ALIASES: &[&str] = &[];
+/// Le meme site sous son autre nom (le meme serveur). Acceptee avec le studio en ligne, seulement quand ce compagnon est
+/// celui du site (pas un studio a part, `UPPWIND_STUDIO_ORIGIN` ou --studio-origin). Le localStorage est par origine : on
+/// s'appaire sur chacune.
+pub const PROD_ALIASES: &[&str] = &["https://uppwind.com"];
 /// Les ports des serveurs de dev du studio : 5174 (un serveur de dev local), 5747 (les essais et tests du compagnon).
 /// Acceptes seulement avec --dev-origins (audit de publication : jamais par defaut dans un exe public).
 pub const DEV_PORTS: &[u16] = &[5174, 5747];
@@ -83,7 +81,7 @@ pub struct Allowlist {
 }
 
 impl Allowlist {
-    /// La liste par defaut : le studio (default_studio_origin), plus `http://localhost:<p>` et `http://127.0.0.1:<p>`
+    /// La liste par defaut : le studio (default_studio_origin, et PROD_ALIASES pour celui du site), plus `http://localhost:<p>` et `http://127.0.0.1:<p>`
     /// pour les ports de dev si `dev` est vrai. `extra` : des origines exactes en plus (option --allow-origin).
     pub fn new(dev: bool, extra: &[String]) -> Self {
         let mut a = Self::with_studio(Some(default_studio_origin()), dev, extra);
@@ -357,8 +355,33 @@ mod tests {
         assert_eq!(other.origins().len(), 1);
         let none = Allowlist::with_studio(None, false, &[]);
         assert!(none.origins().is_empty() && !none.allows(Some(PROD_ORIGIN)));
-        assert_eq!(Allowlist::new(false, &[]).origins(), &[PROD_ORIGIN.to_string()], "by default: the studio (beta.uppwind.com), nothing else");
-        assert!(prod.allows(Some("https://beta.uppwind.com")) && !prod.allows(Some("https://uppwind.com")) && !prod.allows(Some("http://beta.uppwind.com")));
+        assert_eq!(prod.origins(), &["https://beta.uppwind.com", "https://uppwind.com"], "by default: the studio under its two names, nothing else");
+        assert!(!prod.allows(Some("http://beta.uppwind.com")));
+    }
+
+    /// Le second nom du studio : lui exactement, et seulement pour le compagnon du site.
+    #[test]
+    fn the_second_name_of_the_studio_is_exact() {
+        let prod = Allowlist::new(false, &[]);
+        assert!(prod.allows(Some("https://uppwind.com")) && prod.allows(Some("HTTPS://Uppwind.COM")));
+        for bad in [
+            "http://uppwind.com",
+            "https://www.uppwind.com",
+            "https://shop.uppwind.com",
+            "https://uppwind.com:8443",
+            "https://uppwind.com.evil.example",
+            "https://uppwind.com@evil.example",
+            "https://eviluppwind.com",
+            "https://evil.example/uppwind.com",
+        ] {
+            assert!(!prod.allows(Some(bad)), "{bad}");
+        }
+        // un studio a part (--studio-origin) n'accepte aucun des deux noms du site
+        let other = Allowlist::with_studio(Some("https://studio.example"), false, &[]);
+        assert!(!other.allows(Some("https://uppwind.com")) && !other.allows(Some(PROD_ORIGIN)));
+        // avec les adresses de dev et un ajout : le second nom n'est ni perdu ni double
+        let dev = Allowlist::new(true, &["https://uppwind.com/".to_string()]);
+        assert_eq!(dev.origins().iter().filter(|o| *o == "https://uppwind.com").count(), 1);
     }
 
     #[test]

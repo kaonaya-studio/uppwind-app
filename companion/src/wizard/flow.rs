@@ -356,6 +356,8 @@ fn daws(env: &Env, c: &Choices, o: &mut Outcome) -> Option<Report> {
             "blocked"
         } else if r.fl_settings.action == "none" {
             "unchanged"
+        } else if r.fl_settings.action == setup::fl_settings::BY_HAND {
+            setup::fl_settings::BY_HAND
         } else {
             "failed"
         }
@@ -478,14 +480,14 @@ fn todo(env: &Env, c: &Choices, r: Option<&Report>, o: &Outcome) -> Vec<Todo> {
                     }
                 }
                 _ => {
-                    if !c.fl_settings {
+                    if !c.fl_settings || o.fl == setup::fl_settings::BY_HAND {
                         let mut lines = vec![
                             "Options › MIDI settings:".into(),
                             format!("Input “Uppwind Link”: Enable, Controller type “Uppwind Link (user)”, Port {port}."),
                             format!("Output “Uppwind Link Back”: Port {port} — the same number."),
                         ];
-                        // (10 nov.) FL Studio for Mac, a la main (--setup le dit aussi)
-                        if cfg!(target_os = "macos") {
+                        // (10 nov.) FL Studio for Mac, a la main (--setup le dit aussi) ; (21 dec.) la version du Store aussi
+                        if cfg!(target_os = "macos") || crate::STORE {
                             lines.push("Output “Uppwind Link”: no port (---). FL gives it the input’s port when the controller type is picked again.".into());
                         }
                         v.push(Todo { id: "fl".into(), title: "In FL Studio".into(), lines });
@@ -515,6 +517,10 @@ fn todo(env: &Env, c: &Choices, r: Option<&Report>, o: &Outcome) -> Vec<Todo> {
             let (live, fl) = r.map(|r| (r.ableton.found(), r.fl.found())).filter(|(l, f)| *l || *f).unwrap_or((!mac, !mac));
             let mut lines = Vec::new();
             if fl {
+                // (21 dec.) la version du Store : FL ne cherche les VST3 que dans le dossier du systeme
+                if crate::STORE {
+                    lines.push(crate::plugin_install::FL_HINT.to_string());
+                }
                 lines.push("FL Studio: Options › Manage plugins › Find installed plugins (or restart FL Studio).".to_string());
             }
             if live {

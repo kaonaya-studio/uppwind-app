@@ -102,7 +102,7 @@ pub enum Request {
     NewCode,
     /// (11 nov., discord.rs) permettre ou retirer la presence Discord ; seulement depuis la fenetre d'etat
     Discord(bool),
-    /// (29 nov.) la version du Microsoft Store : retirer les plugins (et leur dossier des chemins de FL Studio) avant de
+    /// (29 nov.) la version du Microsoft Store : retirer les plugins avant de
     /// desinstaller l'appli, que Windows ne sait pas faire ; seulement depuis la fenetre d'etat
     RemovePlugins,
     /// (11 nov., update.rs) lire la derniere version publiee (GitHub) ; seulement depuis la fenetre d'etat

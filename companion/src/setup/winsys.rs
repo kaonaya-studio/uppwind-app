@@ -60,6 +60,11 @@ mod imp {
     /// Ouverte en ecriture (creee au besoin) : seulement apres `guard`, seulement sous HKCU.
     fn open_for_write(path: &str, create: bool) -> Result<Option<Key>, String> {
         guard(path)?;
+        // (21 dec.) la version du Microsoft Store n'ecrit jamais dans le registre : le paquet ecrirait dans sa copie privee
+        // (virtualisee), se relirait lui-meme, et dirait « fait » alors que FL Studio ne verrait rien
+        if crate::STORE && !cfg!(test) {
+            return Err(format!("{path}: the Microsoft Store version does not write to the registry"));
+        }
         let Some((hroot, sub)) = split(path) else { return Err(format!("{path}: not a registry path")) };
         if hroot != HKEY_CURRENT_USER {
             return Err(format!("refused to write {path}: HKCU only"));
