@@ -20,6 +20,9 @@
 # order. Between jobs the files travel as one tar (upload-artifact drops the executable bits), whose SHA-256 the
 # producing job gives as an output and the next job checks before extracting it into an empty folder. The signing
 # jobs take the entitlements, the README and the licences from their own checkout, never from an artifact.
+# Jobs 2, 3 and 4 run on macos-26-intel, jobs 1 and 5 on macos-26 (arm64): GitHub's arm64 machines are scarce, and a job
+# that gets none in 15 minutes is cancelled, its approval lost. Same macOS and same Xcode on both; the binaries are
+# universal, and jobs 1 and 5 test them on Apple silicon.
 # What it does not prevent: a compromised dependency can still alter the plugin or the companion it helps build,
 # and that code gets signed. It can no longer sign anything else, nor take the key.
 #
@@ -130,7 +133,7 @@ jobs:
     name: "2/5 plugins: sign (Developer ID)"
     needs: build-plugins
     environment: release
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -226,7 +229,7 @@ jobs:
   build-companion:
     name: "3/5 companion: build with the signed plugins (no secret)"
     needs: sign-plugins
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -313,7 +316,7 @@ jobs:
     name: "4/5 companion: sign, .dmg, notarize, staple"
     needs: [sign-plugins, build-companion]
     environment: release
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 75
     outputs:
       dmg_sha256: ${{ steps.sha.outputs.sha256 }}
