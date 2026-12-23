@@ -2,7 +2,9 @@
 
 Earlier versions: see the notes of each GitHub release.
 
-## 0.4.22
+## 0.4.23
+
+0.4.22 was tagged but never published; its changes are here.
 
 - **A second address for Uppwind Studio.** The companion accepts the studio at `https://uppwind.com` as well as at `https://beta.uppwind.com`. A browser keeps one pairing per address: pair once on each address you use. Earlier versions refuse `https://uppwind.com`.
 - **Microsoft Store build: FL Studio is set up by hand.** The package asks for `runFullTrust` only and no longer writes FL Studio's registry settings; the setup shows the MIDI settings to make and where to copy the VST3 plug-in (`Common Files\VST3`). The build downloaded from GitHub is unchanged.
